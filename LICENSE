@@ -1,0 +1,44 @@
+MIT License
+
+Copyright (c) 2026 Авторы проекта «Квантовый Дино-Змей: Отряд Артёма»
+
+Настоящая лицензия MIT применяется ТОЛЬКО к исходному коду проекта
+(файлы GDScript, шейдеры, сцены, сборочные скрипты, тесты и сопутствующая
+документация исходного кода; далее — «Программа»).
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+ОГОВОРКА ОБ АВТОРСКИХ МАТЕРИАЛАХ (НЕ ВХОДЯТ В ЛИЦЕНЗИЮ MIT)
+
+Авторские иллюстрации, графика, анимации, персонажи, музыкальные произведения,
+звуковые эффекты, логотипы, эмблемы, иконки, название игры и иные художественные
+материалы проекта (далее — «Авторские материалы»), включая соответствующие файлы
+в каталоге assets/, не являются частью «Программы» по смыслу настоящей лицензии.
+На Авторские материалы не предоставляется лицензия MIT.
+
+Авторские права на Авторские материалы сохраняются за их авторами. Авторские
+материалы предоставляются исключительно для просмотра, запуска и сборки данной
+игры; они НЕ передаются и НЕ лицензируются для коммерческого перевыпуска,
+перепродажи, платного распространения, ребрендинга, извлечения и повторного
+использования в других продуктах без предварительного письменного разрешения
+авторов. Удаление или изменение уведомлений об авторстве запрещается.
+
+Сторонние товарные знаки, названия магазинов приложений, платформ и сервисов,
+упомянутые в документации или интерфейсе, принадлежат их соответствующим
+владельцам. Настоящая лицензия не предоставляет прав на их использование.

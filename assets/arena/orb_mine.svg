@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="192" height="96" viewBox="0 0 192 96">
+<defs>
+<radialGradient id="orb" cx=".35" cy=".29" r=".72"><stop stop-color="#fff"/><stop offset=".45" stop-color="#56fffa"/><stop offset=".88" stop-color="#2072ff"/><stop offset="1" stop-color="#a1ffff"/></radialGradient>
+<radialGradient id="mine"><stop stop-color="#fa88ff"/><stop offset=".45" stop-color="#9838ff"/><stop offset="1" stop-color="#321669"/></radialGradient>
+</defs>
+<circle cx="48" cy="48" r="46" fill="#39e5ff" opacity=".29"/><circle cx="48" cy="48" r="37" fill="url(#orb)" stroke="#dfffff" stroke-width="4"/>
+<path d="M22 44Q27 21 51 21" stroke="#fff" stroke-width="7" stroke-linecap="round" fill="none"/>
+<polygon points="190,48 177,57 184,71 168,72 167,88 153,81 144,94 135,81 121,88 120,72 104,71 111,57 98,48 111,39 104,25 120,24 121,8 135,15 144,2 153,15 167,8 168,24 184,25 177,39" fill="#ffb823" stroke="#fff49c" stroke-width="2"/>
+<circle cx="144" cy="48" r="32" fill="url(#mine)" stroke="#4a1863" stroke-width="3"/><circle cx="144" cy="48" r="24" fill="none" stroke="#e991ff" stroke-width="3"/>
+<path d="M144 27L155 48L144 69L133 48Z" fill="#fff3a7" stroke="#ffb82b" stroke-width="3"/>
+</svg>

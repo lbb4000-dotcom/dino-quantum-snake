@@ -1,0 +1,4856 @@
+extends SceneTree
+const PROFILE = preload("res://src/bonus_profile.gd")
+
+var passed: int = 0
+var failed: int = 0
+var begin_us: int = 0
+
+func _initialize() -> void:
+	run.call_deferred()
+
+func check(ok: bool, label: String) -> void:
+	if ok:
+		print("PASS ", label)
+		passed += 1
+	else:
+		push_error("FAIL " + label)
+		failed += 1
+
+func test_grid() -> void:
+	var grid := SpatialHashGrid.new(256)
+	grid.insert(0,Vector2(63,63))
+	grid.insert(1,Vector2(70,62))
+	grid.insert(2,Vector2(4095,4095))
+	check(grid.nearest(Vector2(65,65),3)==0,"cross-cell corner")
+	check(grid.nearest(Vector2(65,65),3,0)==-1,"exclude own group")
+	check(grid.nearest(Vector2(4096,4096),2)==2,"edge clamp")
+	grid.insert(3,Vector2(61,61))
+	grid.relocate(0,Vector2(350,350))
+	check(grid.nearest(Vector2(63,63),1)==-1 and grid.nearest(Vector2(350,350),1)==0 and grid.nearest(Vector2(61,61),1)==3,"move non-head entry between cells")
+	grid.clear()
+	check(grid.nearest(Vector2(63,63),500)==-1,"grid reset")
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 13
+	for i: int in 256:
+		grid.insert(i,Vector2(rng.randf()*4096,rng.randf()*4096))
+	var ok: bool = true
+	for k: int in 500:
+		var p := Vector2(rng.randf()*4096,rng.randf()*4096)
+		var radius: float = rng.randf()*210
+		var distance: float = radius*radius
+		var answer: int = -1
+		for i: int in 256:
+			var d: float = p.distance_squared_to(grid.point[i])
+			if d <= distance:
+				distance = d
+				answer = i
+		if answer != grid.nearest(p,radius):
+			ok = false
+	check(ok,"500 queries vs brute-force oracle")
+
+func test_pool() -> void:
+	var pool := ObjectPool.new(600)
+	for i: int in 600:
+		pool.acquire()
+	check(pool.available==0 and pool.acquire()==-1,"600 slots and overflow")
+	check(pool.release(201) and not pool.release(201) and not pool.release(-1),"double free and bounds")
+	check(pool.acquire()==201 and pool.available==0,"reuse slot")
+
+func test_movement() -> void:
+	var s := Trail.new()
+	s.reset(Vector2(0,0),0,Trail.CAP)
+	var err: float = 0
+	for k: int in 2200:
+		s.advance(0,(515.0 if k%4==0 else 236.0) * Simulation.DT)
+		for j: int in range(1,Trail.CAP):
+			err = maxf(err,absf(s.body[j-1].distance_to(s.body[j])-s.gap))
+	check(err < 0.01,"96 segments, variable speed, two ring wraps")
+	s.reset(Simulation.CENTER,0,Trail.CAP)
+	for k: int in 1300:
+		s.advance(k * 0.073, 4.0)
+	var valid: bool = true
+	for j: int in range(1,Trail.CAP):
+		var spacing: float = s.body[j-1].distance_to(s.body[j])
+		valid = valid and spacing > s.gap*0.975 and spacing <= s.gap+0.01
+	check(valid,"curved arc spacing")
+	var world := Simulation.new()
+	for i: int in 25:
+		world.step(Vector2.RIGHT,false)
+	check(world.score>0 and world.trails[0].count>15 and world.inventory.available==100,"pickup, growth and recycling")
+	world.step(Vector2.RIGHT,true)
+	check(world.boosting and world.energy < 1,"boost")
+	for i: int in 100:
+		world.step(Vector2.RIGHT,true)
+	check(world.exhausted and not world.boosting,"depletion")
+	world.trails[0].reset(Vector2(35,400),PI,15)
+	world.trails[0].grace = 0.0
+	world.step(Vector2.LEFT,false)
+	check(world.crashes==1 and world.trails[0].grace==2.2 and world.trails[0].body[0].x>220,"boundary and respawn")
+	world.trails[0].grace = 0
+	world.trails[1].reset(world.trails[0].body[0]+Vector2(88,0),0,10)
+	world.step(Vector2.RIGHT,false)
+	check(world.crashes==2,"enemy tail contact")
+
+func test_input() -> void:
+	var p := PilotInput.new()
+	p.layout(Rect2(60,12,1460,680),Vector2(800,360))
+	p.press(3,Vector2(124,320))
+	p.drag(3,Vector2(124,500))
+	p.press(6,p.boost)
+	p.drag(6,Vector2.ZERO)
+	p.release(10)
+	check(p.course==Vector2.DOWN and p.steer_id==3 and p.boost_id==6,"two fingers + unrelated release")
+	p.release(6)
+	check(p.steer_id==3 and p.boost_id==-1 and p.course==Vector2.DOWN,"boost up preserves steering")
+	check(p.press(7,p.pause) and p.steer_id==3,"pause hit is not steering")
+	p.cancel()
+	p.tap = true
+	p.press(0,p.center+Vector2.RIGHT*270)
+	p.press(1,p.boost)
+	p.drag(0,p.center+Vector2.UP*200)
+	p.release(0)
+	check(p.course==Vector2.UP and p.boost_id==1 and p.marker>0,"tap/drag, steering up preserves boost")
+	p.cancel()
+	check(p.steer_id==-1 and p.boost_id==-1,"cancel clears captures")
+
+func legendary() -> BonusProfile:
+	var d := SaveManager.new().data
+	for j: int in 4:
+		d.inventory.append({"id":j*3+2,"rarity":3,"level":5})
+		d.equipped[j] = j
+	d.rescued_mask = 16
+	d.active_companion = 4
+	d.unlocked_skins = 129
+	d.active_skin = 7
+	return PROFILE.new(d)
+
+func bench() -> void:
+	var sim := Simulation.new(6317,550,-1,2,legendary())
+	sim.deck.mask = 33
+	var times := PackedInt64Array()
+	times.resize(6000)
+	for i: int in 600:
+		if i==0:
+			sim.start_event(ArenaPowers.Event.SHOWER)
+			sim.attach(2)
+		sim.step(Vector2.from_angle(i*0.012),i%200<41)
+	var before: int = OS.get_static_memory_usage()
+	var objects: int = int(Performance.get_monitor(Performance.OBJECT_COUNT))
+	var total: int = 0
+	var ok: bool = true
+	for i: int in times.size():
+		var aim := Vector2.from_angle(i*0.012)
+		if i%480 == 0:
+			sim.attach(0)
+			sim.attach(2)
+			sim.attach(3)
+			sim.start_event(1+(floori(i/480.0))%4)
+		begin_us = Time.get_ticks_usec()
+		sim.step(aim,i%200<41)
+		times[i] = Time.get_ticks_usec()-begin_us
+		total += times[i]
+		ok = ok and sim.crystal.count>=550 and sim.crystal.count+sim.inventory.available==600 and sim.trails.size()==15
+	var delta: int = OS.get_static_memory_usage()-before
+	var delta_objects: int = int(Performance.get_monitor(Performance.OBJECT_COUNT))-objects
+	times.sort()
+	print("BENCH seed=6317 warmup=600 samples=6000 bots=14 gems_min=550 unit=us mean=%.3f p50=%d p95=%d p99=%d max=%d" % [total/6000.0,times[2999],times[5699],times[5939],times[-1]])
+	print("NET static_bytes=",delta," objects=",delta_objects)
+	check(total<9000000 and ok and delta_objects==0 and delta==0,"fixed population and stable object count / bytes")
+
+var exits: int = 0
+
+func mark_exit() -> void:
+	exits += 1
+
+func regressions(arena: Node2D) -> void:
+	var grid := SpatialHashGrid.new(5)
+	for i: int in 4:
+		grid.insert(i,Vector2(i,0))
+	check(grid.remove(3) and grid.first[0]==2 and grid.remove(1) and grid.link[2]==0 and grid.remove(0) and grid.link[2]==-1 and not grid.remove(0),"remove chain head middle tail")
+	var world := Simulation.new()
+	var a: Trail = world.trails[0]
+	var b: Trail = world.trails[1]
+	a.reset(Vector2(700,700),0,12)
+	b.reset(Vector2(700,700),0,12)
+	world.gems.relocate(0,Vector2(703,700))
+	world.gems.relocate(1,Vector2(710,700))
+	world.step(Vector2.RIGHT,false)
+	check(a.count==13 and b.count==13,"simultaneous adjacent pickups")
+	b.reset(Vector2(820,1200),0,12)
+	b.role = 1
+	world.gems.clear()
+	world.gems.insert(1,Vector2(820,1240))
+	world.hulls.clear()
+	for i: int in 300:
+		world.tick += 1
+		b.advance(rotate_toward(b.angle,world.steer_bot(b,1),3.9/60),world.bot_speed(1)/60)
+	check(b.body[0].x>1450,"side crystal 40px, no orbit in 300 ticks")
+	b.reset(Vector2.ZERO,0,96)
+	b.advance(1.0,0.0)
+	check(b.cursor==0 and b.body[0]==Vector2.ZERO,"zero distance preserves path")
+	for i: int in 2000:
+		b.advance(0.0,1.0)
+	check(b.body[95].is_finite() and absf(b.body[95].x-(2000-95*b.gap))<0.01,"2000 steps at 60 px/s")
+	world.hulls.insert(Trail.CAP,Simulation.CENTER)
+	world.spawn(0)
+	check(a.grace==2.2 and a.body[0].distance_to(Simulation.CENTER)>220,"safe respawn and 2.2s grace")
+	arena.zoom_level = 0.55
+	check(arena.half_view().is_equal_approx(arena.get_viewport_rect().size/1.1 + Vector2(96,96)),"dynamic culling")
+	arena.zoom_level = 1.0
+	arena.hud.score.show_number(23)
+	arena.hud.ram.show_number(0)
+	check(arena.hud.score.shown==2 and arena.hud.ram.shown==1 and preload("res://src/digits.gdshader").code.contains("1.0 - UV.y"),"upright digits and trimming")
+	arena.exit_requested.connect(mark_exit)
+	arena.back()
+	arena.back()
+	check(arena.hud.paused and exits==1,"double back exits")
+	arena.touch(9,arena.hud.exit_box.get_center(),true)
+	check(exits==2,"exit button")
+	arena.freeze(false)
+	var mouse := InputEventMouseMotion.new()
+	mouse.position = arena.pilot.center
+	arena._input(mouse)
+	check(arena.pilot.course==Vector2.RIGHT,"mouse deadband")
+
+func battle_tests(arena: Node2D) -> void:
+	var sim := Simulation.new(321,0)
+	var hero: Trail = sim.trails[0]
+	var other: Trail = sim.trails[1]
+	var p: Vector2 = hero.body[0]
+	sim.attach(0)
+	sim.step(Vector2.RIGHT,true)
+	check(sim.energy==1.0 and sim.boosting and hero.body[0].x-p.x>10 and sim.modules[0]==599 and sim.sparks.available<Simulation.SPARKS,"plasma +20%, free boost and fire")
+	sim.attach(1)
+	hero.reset(Vector2(33,520),PI,15)
+	hero.grace = 0
+	sim.step(Vector2.LEFT,false)
+	check(sim.crashes==0 and hero.grace==1.1 and sim.modules[1]==0 and cos(hero.angle)>0,"shield absorbs lethal wall")
+	hero.reset(Simulation.CENTER,0,15)
+	hero.grace = 0
+	other.reset(Simulation.CENTER+Vector2(88,0),0,11)
+	sim.attach(1)
+	sim.rebuild_hulls()
+	sim.resolve()
+	check(sim.modules[1]==0 and hero.grace==1.1 and sim.crashes==0,"shield absorbs body")
+	sim.modules.fill(0)
+	sim.attach(2)
+	var id: int = sim.crystal.put(p+Vector2(240,0))
+	var token: int = sim.coins.put(p+Vector2(240,0),1)
+	sim.pickup_special(p)
+	check(sim.gems.point[id].distance_to(p)<240 and sim.coins.grid.point[token].distance_to(p)<240,"magnet pulls gems and coins")
+	sim.crystal.put(p)
+	var mass: int = hero.mass
+	sim.collect(0)
+	check(hero.mass==mass+2 and sim.score==2 and sim.mega_charge==2,"magnet doubles mass and score")
+	sim.attach(3)
+	sim.rebound = 0
+	hero.angle = 0
+	sim.step(Vector2.UP,false)
+	check(absf(hero.angle)>0.16 and sim.modules[3]==599,"vortex turn rate")
+	sim.attach(0)
+	sim.attach(1)
+	check(sim.modules.count(0)==1,"three module slots")
+	sim.modules.fill(0)
+	sim.capsules.put(hero.body[0],3)
+	sim.pickup_special(hero.body[0])
+	check(sim.modules[3]==600,"capsule pickup")
+	sim.charge(100)
+	check(sim.activate() and sim.mega_ticks==330 and sim.mega_charge==0 and not sim.activate(),"mega charge and 5.5s activation")
+	hero.reset(p,0,15)
+	other.reset(p+Vector2(20,0),0,12)
+	var total: int = sim.crystal.count
+	var money: int = sim.coins.count
+	sim.rebuild_hulls()
+	sim.resolve()
+	check(sim.kills==1 and sim.crashes==0 and sim.crystal.count>total and sim.coins.count>money and sim.mega_charge==0,"mega ram, explosive loot and kill charge")
+	hero.reset(Vector2(30,530),PI,15)
+	sim.resolve()
+	check(cos(hero.angle)>0 and sim.crashes==0,"mega rebounds")
+	var touch := PilotInput.new()
+	touch.layout(Rect2(0,0,1280,720),Vector2(640,360))
+	touch.press(1,Vector2(100,300))
+	touch.drag(1,Vector2(100,190))
+	touch.press(2,touch.boost)
+	touch.press(3,touch.mega)
+	check(touch.mega_id==3 and touch.mega_pressed and touch.boost_id==2 and touch.steer_id==1 and touch.course==Vector2.UP,"three independent fingers")
+	touch.release(3)
+	check(touch.mega_id==-1 and touch.steer_id==1 and touch.boost_id==2,"mega up preserves simultaneous boost and steering")
+	for i: int in 110:
+		sim.drop(other,1)
+	check(sim.crystal.count==600 and sim.inventory.available==0 and sim.capsules.count==24 and sim.coins.count==128,"drop saturation")
+	sim.start_event(1)
+	check(sim.crystal.count==600 and sim.gems.query(sim.event_pos,270)>=42 and sim.coins.grid.query(sim.event_pos,200)>=18,"meteor rewards replace old rows at capacity")
+	for i: int in 600:
+		sim.crystal.take(sim.crystal.row_id[0])
+	check(sim.crystal.count==0 and sim.inventory.available==600 and sim.gems.nearest(p,6000)<0,"all 600 slots reclaimed")
+	sim = Simulation.new(137,0)
+	hero = sim.trails[0]
+	sim.start_event(1)
+	check(sim.crystal.count==42 and sim.coins.count==63 and sim.event_delay>=2700 and sim.event_delay<=3600,"meteor wave and interval")
+	sim.start_event(2)
+	sim.event_pos = p+Vector2(70,0)
+	money = sim.coins.count
+	total = sim.capsules.count
+	for i: int in 149:
+		sim.events()
+	check(sim.egg_progress==149 and sim.event==2,"egg nearby for 149 ticks")
+	sim.events()
+	check(sim.event==0 and sim.mega_charge==25 and sim.coins.count>money and sim.capsules.count==total+1,"150 ticks egg crack rewards")
+	sim.start_event(2)
+	sim.event_pos = p
+	hero.count = 16
+	for i: int in 16:
+		hero.body[i] = p+Vector2.from_angle(i*PI/10)*70
+	hero.count = 15
+	check(not sim.encircled(hero),"252 degrees is insufficient")
+	hero.count = 16
+	for i: int in 74:
+		sim.events()
+	check(sim.wrapped and sim.egg_progress==148,"270 degrees gives x2")
+	sim.events()
+	check(sim.mega_charge==53 and sim.event==0,"wrapped egg opens at 75 ticks")
+	sim.trails[4].mass = 1100
+	sim.start_event(3)
+	check(sim.target_bot==4,"hunt selects largest bot")
+	money = sim.coins.count
+	sim.trails[4].hit = true
+	sim.resolve()
+	check(sim.event==0 and sim.coins.count>money and sim.coins.kind[sim.coins.row_id[money]]==3,"hunt triple coins")
+	sim.start_event(4)
+	total = sim.crystal.count
+	sim.step(Vector2.RIGHT,true)
+	check(sim.energy==1.0 and sim.event_ticks==599 and sim.crystal.count>total,"10s fever, free dash and spawns")
+	for i: int in 599:
+		sim.events()
+	check(sim.event==0,"fever ends")
+	sim.hulls.clear()
+	other = sim.trails[1]
+	other.reset(p,0,12)
+	sim.hulls.insert(0,p+Vector2(100,0))
+	check(sim.avoid(other,1)!=0 and sim.sensor(Vector2(162,1000),PI,1),"fan evades body and wall")
+	sim.cam_half = Vector2(1624,751)
+	var safe: bool = true
+	for i: int in 80:
+		sim.spawn(1)
+		for j: int in other.count:
+			var offset: Vector2 = (other.body[j]-sim.cam_center).abs()
+			safe = safe and (offset.x>1624 or offset.y>751)
+	check(safe,"80 offscreen respawns including tails at zoom .55")
+	sim.trails[6].mass = 10000
+	sim.trails[1].mass = 9000
+	sim.rank_top()
+	check(sim.ranks[0]==6 and sim.ranks[1]==1 and sim.ranks[4]!=6,"top five ranking")
+	sim.expiry.fill(0)
+	sim.piles[0] = Vector2(280,300)
+	sim.piles[1] = Vector2(3100,3000)
+	sim.expiry[0] = sim.tick+400
+	sim.expiry[1] = sim.tick+400
+	sim.scatter(sim.crystal,sim.piles[1],50,20,1)
+	sim.richest()
+	check(sim.cache_pos==sim.piles[1] and sim.cache_ticks==400,"vortex locates richest live cache")
+	sim.event = ArenaPowers.Event.NONE
+	sim.event_delay = 1
+	sim.events()
+	check(sim.event!=0 and sim.event_delay>=2700 and sim.event_delay<=3600,"automatic event cadence")
+	var trap := Simulation.new(3,0)
+	trap.hulls.clear()
+	other = trap.trails[2]
+	other.reset(p,0,10)
+	trap.crystal.put(p+Vector2(120,0))
+	for i: int in 72:
+		trap.steer_bot(other,2)
+	check(other.escape_ticks==59 and other.target_id==-1,"1.2 second pursuit timeout")
+	var audio: SoundRack = arena.sound
+	var played: int = audio.played
+	audio.cue(0,7)
+	check(audio.last_pitch>1 and audio.played==played+1 and audio.voices.size()==12,"headless sound and combo pitch")
+	audio.consume(255,1)
+	audio.muted = true
+	audio.cue(1)
+	audio.muted = false
+	check(audio.played==played+9 and AudioServer.get_bus_index(&"SFX")>=0 and AudioServer.get_bus_index(&"Music")>=0,"SFX buses and mute")
+	arena.freeze(true)
+	arena.touch(7,arena.hud.settings_box.get_center(),true)
+	arena.settings.volume_at(1,0)
+	arena.settings.press(arena.settings.toggle(0).get_center())
+	check(audio.muted and not audio.vibration,"pause audio and vibration toggles")
+	arena.settings.volume_at(1,0.9)
+	arena.settings.press(arena.settings.toggle(0).get_center())
+	check(audio.last_ms==85 and audio.last_amp==1.0,"85 ms test pulse on enable")
+	arena.back()
+	arena.freeze(false)
+
+func field_fixes(arena: Node2D) -> void:
+	var sim := Simulation.new(52,0)
+	var a: Trail = sim.trails[0]
+	sim.charge(100)
+	sim.activate()
+	for i: int in 20:
+		sim.crystal.put(a.body[0])
+		sim.collect(0)
+	for i: int in 3:
+		sim.trails[1].reset(a.body[0],0,10)
+		sim.rebuild_hulls()
+		sim.resolve()
+	check(sim.kills==3 and sim.mega_charge==0 and sim.score>=20,"20 gems + 3 kills locked during mega")
+	sim.mega_ticks = 1
+	sim.step(Vector2.RIGHT,false)
+	sim.charge(100)
+	check(not sim.activate() and sim.mega_cooldown==240,"no instant mega restart")
+	for i: int in 240:
+		sim.step(Vector2.from_angle(i*0.03),false)
+	check(sim.mega_cooldown==0 and sim.mega_charge==0,"240 ticks lock")
+	for i: int in 4:
+		sim.trigger_drive()
+	sim.charge(25)
+	check(sim.mega_charge==37 and sim.overdrive==5,"charge resumes with drive")
+	sim = Simulation.new(4,0)
+	sim.trails[1].reset(Vector2(350,350),0,11)
+	sim.trails[1].hit = true
+	sim.resolve()
+	check((sim.sound_mask & (1<<ArenaPowers.Sound.BOOM))==0,"no distant boom")
+	sim.trails[1].reset(Simulation.CENTER+Vector2(350,0),0,11)
+	sim.trails[1].hit = true
+	sim.resolve()
+	check((sim.sound_mask & (1<<ArenaPowers.Sound.BOOM))!=0,"nearby boom")
+	arena.sound.hit()
+	check(arena.sound.vibration_events>0 and is_equal_approx(AudioServer.get_bus_volume_db(AudioServer.get_bus_index(&"SFX")),linear_to_db(0.9)-7.0) and AudioServer.get_bus_volume_db(AudioServer.get_bus_index(&"Music"))==-8.0,"impact and soft mix")
+	sim.attach(3)
+	check(sim.tip==3 and sim.tip_ticks==108 and arena.battle.sub.size()==4 and arena.battle.tips.size()==10,"Yana hints and module tips")
+	sim.start_event(ArenaPowers.Event.EGG)
+	arena.battle.refresh(sim,Simulation.CENTER,1)
+	check(arena.battle.toast.modulate.a==1 and arena.battle.banner.modulate.a==1 and arena.battle.banner.position.y==arena.battle.bounds.position.y+130 and arena.battle.banner.position.y+44<arena.battle.toast.position.y-22,"toast clears event banner")
+	sim.egg_progress = 149
+	sim.event_pos = sim.trails[0].body[0]
+	sim.events()
+	arena.battle.refresh(sim,Simulation.CENTER,1)
+	check(sim.treasure_ticks==108 and arena.battle.tips[maxi(4,sim.deck.salvage)].modulate.a==1 and arena.battle.tips[3].modulate.a==0,"treasure toast priority")
+	sim.step(Vector2.RIGHT,false)
+	check(sim.tip_ticks==108 and sim.treasure_ticks==107,"module hint waits while treasure is shown")
+	a = sim.trails[0]
+	sim.hulls.clear()
+	sim.hulls.insert(100,a.body[0]+Vector2(0,20))
+	sim.deflect(a,false,100)
+	check(is_equal_approx(a.angle,-PI/2),"shield normal")
+	sim.combo = 4
+	sim.mega_charge = 45
+	sim.run_coins = 7
+	a.hit = true
+	sim.resolve()
+	check(sim.combo==0 and sim.modules.count(0)==4 and sim.run_coins==7 and sim.mega_charge==45,"reset transient powers only")
+	arena.battle.aim_arrow(arena.battle.arrow,Vector2(0,-5000),Vector2.ZERO,1.0)
+	check(arena.battle.arrow.position.y>=arena.battle.bounds.position.y+138,"arrow avoids timers")
+	check(FileAccess.get_file_as_string("res://assets/arena/digits.svg").contains("translate(18 0)"),"centered one")
+	arena.sim.cam_half = Vector2(1,1)
+	arena.effects.paint(arena.sim,1)
+	check(not arena.effects.tags[0].visible,"hide offscreen tags")
+
+var fixture_dir := "user://qa4_"+str(Time.get_ticks_usec())
+var destination: PackedScene
+var exited := false
+
+func svg_check() -> bool:
+	var regex := RegEx.new()
+	regex.compile('(?:[[:space:]](?:cx|cy|r)="|rotate[(])([-+0-9.eE]+)')
+	var count := 0
+	for file: String in DirAccess.get_files_at("res://assets/arena"):
+		if not file.ends_with(".svg"):
+			continue
+		count += 1
+		for token: RegExMatch in regex.search_all(FileAccess.get_file_as_string("res://assets/arena/"+file)):
+			if absf(token.get_string(1).to_float())>2000:
+				return false
+	return count>=38
+
+func navigation() -> void:
+	check(svg_check(),"SVG coordinates and rotations safe")
+	var fits := true
+	for group: Array in RadioFeed.LINES:
+		for word: String in group:
+			fits = fits and ThemeDB.fallback_font.get_string_size(word,0,-1,24).x<=440
+	check(fits and RadioFeed.LINES.size()==19,"57 lines fit radio at 24px")
+	check(preload("res://assets/arena/dinos.svg").get_width()==960 and preload("res://assets/arena/gear.svg").get_width()==1152 and preload("res://assets/arena/perks.svg").get_width()==576,"all three SVG atlases imported")
+	var art := Image.new()
+	art.load_webp_from_buffer(FileAccess.get_file_as_bytes("res://assets/ui/app_emblem.webp"))
+	check(art.get_pixel(0,0).a==0 and art.get_pixel(256,256).a==1,"transparent logo")
+	var intro: Node2D = preload("res://splash.tscn").instantiate()
+	intro.loaded.connect(func(scene: PackedScene): destination=scene)
+	root.add_child(intro)
+	intro.finish()
+	check(not intro.done and intro.logo.texture.resource_path.ends_with("app_emblem.webp"),"splash guarded before warmup")
+	var x: float = intro.ticker.position.x
+	for j: int in 6:
+		await process_frame
+	intro._process(0.35)
+	check(intro.ring.rotation>0 and intro.ticker.position.x<x and intro.ticker.text.contains(preload("res://src/author.gd").UPPER) and intro.bar.scale.x>0 and intro.bar.scale.x<1,"spinner, ticker and progress")
+	intro.fast = true
+	intro._process(0.01)
+	check(intro.bar.scale.x==1 and destination==preload("res://menu.tscn"),"warm resources to menu")
+	intro.free()
+	var menu: Node2D = destination.instantiate()
+	menu.save = SaveManager.new(fixture_dir)
+	root.add_child(menu)
+	await process_frame
+	check(menu.screen==menu.Screen.PROLOGUE and menu.card==0 and not menu.save.data.prologue_seen and menu.scene_path.ends_with("scene_01_base_hub.webp"),"clean profile auto-opens the six-frame prologue on the base panorama")
+	menu.press(Vector2.ZERO)
+	check(menu.sound.played==0,"menu empty tap silent")
+	menu.press(menu.PROLOGUE_SKIP.get_center())
+	await process_frame
+	check(menu.screen==menu.Screen.HOME and menu.save.data.prologue_seen,"first prologue skip saves seen and opens Home")
+	var rack: MusicRack = menu.music
+	var valid: bool = rack.current==MusicRack.Track.HUB and rack.silent and rack.voices.size()==15 and rack.TRACK_PATHS.size()==15 and rack.ONE_SHOT.size()==5 and rack.loaded_count()<15
+	for idx: int in rack.TRACK_PATHS.size():
+		var voice := rack.voices[idx]
+		var stream: AudioStreamOggVorbis = rack.track_stream(idx)
+		valid = valid and stream!=null and voice.stream==stream and stream.loop==(idx not in rack.ONE_SHOT) and stream.get_length()>1.0 and voice.bus==&"Music"
+	check(valid and absf(rack.voices[9].stream.get_length()-5)<0.1,"15 OGG load lazily on Music, five one-shots never loop, HUB loop on Home")
+	check(menu.CREATOR==Rect2(43,611,515,73) and menu.SETTINGS.position.y==611 and menu.EXIT.position.y==611 and menu.SETTINGS.size.y==73 and menu.EXIT.size.y==73 and menu.EMBLEM_CENTER.y==358,"Home footer and emblem alignment")
+	var aligned: bool = menu.BACK==Rect2(48,580,290,76) and menu.SKIP==Rect2(354,580,236,76) and menu.SHOP==menu.SKIP and menu.NEXT==Rect2(606,580,616,76)
+	for page: int in [menu.Screen.BRIEF,menu.Screen.RETRY,menu.Screen.VICTORY,menu.Screen.FINAL,menu.Screen.RESULTS]:
+		menu.screen = page
+		aligned = aligned and menu.back_box()==menu.BACK
+	menu.screen = menu.Screen.HOME
+	check(aligned,"Brief, retry, victory, final and results footer alignment")
+	check(menu.PET.position.y==menu.BACK.position.y and menu.PET.size.y==76 and menu.WALLET==Rect2(950,44,224,54) and menu.chest_text(2,true)=="ОТКРЫТЬ КЛЮЧОМ ×2","base footer, wallet and key count")
+	var nav := true
+	for j: int in 4:
+		menu.press(menu.TOP[j].get_center())
+		await process_frame
+		nav = nav and menu.screen==menu.DEST[j] and rack.current==MusicRack.Track.HUB
+		if j==1:
+			menu.press(menu.PREV.get_center())
+			nav = nav and menu.page==1
+		menu.back()
+	menu.press(menu.HELP.get_center())
+	check(nav and menu.screen==menu.Screen.HELP,"dashboard four destinations, pilot to 20, home help")
+	menu.press(menu.GUIDE_NEXT.get_center())
+	check(menu.guide_page==1,"guide page two")
+	menu.press(menu.GUIDE_NEXT.get_center())
+	check(menu.guide_page==2 and menu.sound.last_cue==ArenaPowers.Sound.UI,"guide page three and UI cue")
+	menu.press(menu.GUIDE_PREV.get_center())
+	check(menu.guide_page==1,"previous guide page")
+	menu.press(menu.CLOSE_HELP.get_center())
+	rack.select(0)
+	rack._process(0.4)
+	rack.battle(1,false)
+	rack._process(0.2)
+	check(is_equal_approx(rack.levels[0],0.5) and is_equal_approx(rack.levels[2],0.5),"crossfade midpoint")
+	rack._process(0.2)
+	check(rack.levels[0]==0 and rack.levels[2]==1,"crossfade 400ms")
+	menu.press(menu.SETTINGS.get_center())
+	var panel = menu.settings
+	menu.press(panel.slider(0).position)
+	panel.release(0)
+	check(rack.muted and not menu.sound.muted,"music independent")
+	panel.volume_at(0,0.85)
+	panel.volume_at(1,0)
+	menu.press(panel.toggle(0).get_center())
+	menu.press(panel.DONE.get_center())
+	menu.press(menu.FREE.get_center())
+	await process_frame
+	check(menu.arena.sim.mission==null and menu.arena.sim.actors==15 and rack.current==1 and menu.arena.sound.muted and not menu.arena.sound.vibration,"free arena S2 with menu settings")
+	var a0: Node2D = menu.arena
+	a0.sim.trails[0].mass = 990
+	a0._process(0.01)
+	check(a0.face.modulate.r==1.0 and a0.face.modulate.g==1.0 and a0.face.modulate.b==1.0,"level ten red skin has no evolution tint")
+	check(a0.battle.radio.position.y==a0.hud.safe.end.y-68 and a0.battle.lines[0].get_child(0).get_theme_font_size("font_size")>=24,"bottom radio 24px")
+	menu.arena.back()
+	menu.arena.touch(2,menu.arena.hud.help_box.get_center(),true)
+	check(menu.arena.guide.visible and menu.arena.hud.paused,"pause help")
+	var guide = menu.arena.guide
+	for j: int in 2:
+		menu.arena.touch(2,guide.origin+guide.GUIDE_NEXT.get_center()*guide.factor,true)
+	check(guide.guide_page==2 and menu.arena.hud.paused,"guide from pause 1 to 3")
+	menu.arena.touch(2,guide.origin+guide.CLOSE_HELP.get_center()*guide.factor,true)
+	check(not guide.visible and menu.arena.hud.paused,"close guide stays paused")
+	var played: int = menu.arena.sound.played
+	menu.arena.touch(3,Vector2.ZERO,true)
+	check(played==menu.arena.sound.played and not menu.arena.hud.debug_hud and not menu.arena.hud.fps.visible,"empty pause and default debug off")
+	menu.arena.touch(3,menu.arena.hud.settings_box.get_center(),true)
+	var pause = menu.arena.settings
+	pause.press(pause.toggle(4).get_center())
+	check(menu.arena.hud.debug_hud and menu.arena.hud.fps.visible,"debug toggle")
+	pause.volume_at(0,0)
+	pause.volume_at(1,0.90)
+	pause.press(pause.toggle(0).get_center())
+	menu.arena.back()
+	check(menu.arena.hud.paused and rack.ducked and rack.muted and not menu.arena.sound.muted,"pause duck and toggles")
+	menu.arena.back()
+	await process_frame
+	check(menu.screen==menu.Screen.HOME and rack.muted and not rack.ducked and not menu.sound.muted,"pause back home")
+	menu.press(menu.SETTINGS.get_center())
+	panel.volume_at(0,0.85)
+	menu.back()
+	menu.press(menu.CAMPAIGN.get_center())
+	await process_frame
+	check(menu.screen==menu.Screen.MAP and menu.save.data.prologue_seen,"campaign opens the map after the prologue was seen")
+	menu.press(menu.region(4).get_center())
+	menu.play(4)
+	check(menu.screen==menu.Screen.MAP and menu.arena==null,"cannot enter locked biome")
+	menu.press(menu.region(0).get_center())
+	check(menu.screen==menu.Screen.SEASON_INTRO and menu.sector==0 and not (menu.save.data.seasons_seen_mask&1),"first biome shows the season title card")
+	menu.press(menu.SEASON_START.get_center())
+	menu.press(menu.slot(1).get_center())
+	check(menu.screen==menu.Screen.STAGES and menu.save.stars()==0 and (menu.save.data.seasons_seen_mask&1),"season card starts stages; clean profile opens only 1-1")
+	menu.press(menu.slot(0).get_center())
+	check(menu.screen==menu.Screen.BRIEF and menu.card==0,"brief opens first chapter")
+	menu.press(menu.SKIP.get_center())
+	check(menu.screen==menu.Screen.TASK and menu.arena==null,"skip opens task card")
+	menu.press(menu.NEXT.get_center())
+	menu.arena.sim.score = 12
+	menu.arena.sim.run_coins = 7
+	menu.arena.sim.mission.lives = 1
+	menu.arena.sim.trails[0].grace = 0
+	menu.arena.sim.trails[0].body[0] = Vector2(1,1)
+	menu.arena._physics_process(Simulation.DT)
+	check(menu.arena.sim.hurt_vibe and menu.arena.sound.last_ms==140,"life loss vibration 140 ms")
+	await process_frame
+	check(menu.screen==menu.Screen.RETRY and menu.payout.last_cause=="Удар о стену" and menu.save.data.coins>=7 and menu.save.data.total_crystals>=12,"skip and defeat preserve earnings")
+	check(rack.current==9 and menu.FACES[0].resource_path.contains("leonid") and menu.TAUNTS.size()==4,"FAIL and Leonid")
+	menu.press(menu.SHOP.get_center())
+	check(menu.screen==menu.Screen.HANGAR and rack.current==MusicRack.Track.HUB,"retry to hangar")
+	menu.show_screen(menu.Screen.RETRY)
+	menu.press(menu.NEXT.get_center())
+	check(menu.screen==menu.Screen.PLAY and menu.arena!=null,"retry goes straight to battle")
+	check(menu.arena.sim.mission.lives==4 and menu.arena.sim.score==0 and menu.save.data.total_crystals>=12,"retry resets goal only")
+	menu.home()
+	var faces := 0
+	var maps := true
+	var unique := {}
+	var bursts := true
+	var explosion_vibe := true
+	for idx: int in 30:
+		var i := floori(idx/6.0)
+		var stage := idx%6
+		menu.press(menu.CAMPAIGN.get_center())
+		menu.press(menu.region(i).get_center())
+		if menu.screen==menu.Screen.SEASON_INTRO:
+			maps = maps and not (menu.save.data.seasons_seen_mask&(1<<i))
+			menu.press(menu.SEASON_START.get_center())
+		await process_frame
+		maps = maps and menu.screen==menu.Screen.STAGES and menu.save.open(idx) and not menu.save.open(idx+1)
+		menu.press(menu.slot(stage).get_center())
+		maps = maps and menu.screen==menu.Screen.BRIEF and menu.sector==i and menu.stage==stage and rack.current==8
+		for row: Array in menu.STORIES[idx]:
+			unique[row[1]] = true
+			await process_frame
+			faces |= 1<<row[0]
+			maps = maps and menu.FACES[row[0]].get_width()==512 and menu.screen==menu.Screen.BRIEF
+			menu.press(menu.NEXT.get_center())
+		maps = maps and menu.screen==menu.Screen.TASK and menu.arena==null
+		menu.press(menu.NEXT.get_center())
+		var a: Node2D = menu.arena
+		maps = maps and a!=null
+		a.set_physics_process(false)
+		await process_frame
+		maps = maps and rack.current==mini(i+1,4) and a.sim.mission.number()==idx and a.sim.mission.stage==stage
+		a.choices_enabled = false
+		a.sim.tick = 7800
+		a.sim.score = a.sim.mission.required
+		a.sim.trails[0].mass = Trail.THRESHOLD[4]
+		var mv: MissionView = a.mission_view
+		a.sim.mission.lives = 1
+		a._process(0.01)
+		maps = maps and mv.lives.size()==4 and mv.lives[0].modulate.a>0.6 and mv.lives[1].modulate.a<0.5 and mv.lives[2].modulate.a<0.1
+		a.sim.mission.lives = 4
+		a.sim.kills = 15
+		a.sim.tail_cuts = 15
+		a.sim.encircles = 15
+		a.sim.eggs = 1
+		if stage==1:
+			a.sim.mission.convoy_left = 1
+			a.sim.mission.convoy_alive.fill(0)
+			a.sim.mission.convoy_alive[0] = 1
+			a.sim.trails[0].body[0] = a.sim.mission.boss_trail.body[6]
+		elif stage==3:
+			a.sim.mission.escort_done = Mission.ESCORT_GOALS[i]-1
+			a.sim.eggs = Mission.ESCORT_GOALS[i]
+			a.sim.mission.escort_carrying = true
+			a.sim.mission.portal_pos = a.sim.trails[0].body[0]
+		a._physics_process(Simulation.DT)
+		if stage>=4:
+			maps = maps and rack.ducked
+			for tick: int in 200:
+				if a.sim.mission.phase==Mission.Phase.FIGHT:
+					break
+				a._physics_process(Simulation.DT)
+			var m: Mission = a.sim.mission
+			maps = maps and not rack.ducked and rack.current==(6 if i==4 else 5)
+			maps = maps and m.boss_trail.count==(18 if stage==4 else 24+i*3) and m.armor==(Mission.GUARD_ARMOR[i] if stage==4 else Mission.ARMOR[i])
+			m.boss = a.sim.trails[0].body[0]+Vector2(1900,940)
+			a._process(0.01)
+			bursts = bursts and mv.arrow.position.distance_to(a.pilot.mega-a.hud.safe.position)>105
+			for freeze: int in a.hitstop:
+				a._physics_process(Simulation.DT)
+			m.armor = 1
+			a.sim.mega_ticks = 15
+			m.boss = a.sim.trails[0].body[0]
+			a._physics_process(Simulation.DT)
+			a._process(0.01)
+			bursts = bursts and mv.titan.modulate.a>0 and mv.armor_bar.modulate.a>0 and mv.defeated.modulate.a>0 and mv.hit_panel.modulate.a>0 and mv.badge.modulate.a>0
+			explosion_vibe = explosion_vibe and a.sound.last_ms==170 and a.sound.last_amp==1.0
+			bursts = bursts and m.phase==Mission.Phase.BURST and m.final_ticks==84 and m.impact_ticks==90 and a.shake>0.22 and a.camera.offset.length()>9.9 and a.sim.sound_mask&(1<<ArenaPowers.Sound.WIN)!=0
+			for k: int in 83+a.hitstop:
+				a._physics_process(Simulation.DT)
+			bursts = bursts and m.phase==Mission.Phase.BURST and not a.ended
+			a._physics_process(Simulation.DT)
+		await process_frame
+		maps = maps and rack.current==(MusicRack.Track.CREDITS if idx==29 else (MusicRack.Track.JINGLE_BOSS if stage==5 else MusicRack.Track.JINGLE_WIN)) and menu.save.data.stage_stars[idx]==3
+		if idx<29:
+			maps = maps and menu.screen==menu.Screen.VICTORY
+			menu.advance()
+			if stage==5:
+				maps = maps and menu.screen==menu.Screen.SEASON_INTRO and menu.sector==i+1 and not (menu.save.data.seasons_seen_mask&(1<<(i+1)))
+				menu.press(menu.SEASON_START.get_center())
+				maps = maps and menu.screen==menu.Screen.STAGES and menu.sector==i+1
+			else:
+				maps = maps and menu.sector*6+menu.stage==idx+1 and menu.screen==menu.Screen.BRIEF
+			menu.home()
+	check(explosion_vibe,"boss explosion vibration 170 ms")
+	check(bursts,"boss arrow clear, explosion 84 ticks before victory")
+	var prologue_ok: bool = menu.BOOK.PROLOGUE.size()==6
+	for row: Array in menu.BOOK.PROLOGUE:
+		unique[row[1]] = true
+		prologue_ok = prologue_ok and row[1].split("\n").size()<=3
+		for row_line: String in row[1].split("\n"):
+			prologue_ok = prologue_ok and ThemeDB.fallback_font.get_string_size(row_line,0,-1,34).x<=648
+	check(unique.size()==126 and menu.BOOK.TITLES.size()==30 and menu.BOOK.PROLOGUE.size()==6 and menu.STORIES.size()==30 and prologue_ok,"30 chapters, 120 unique story lines and a six-frame prologue with at most three lines per frame")
+	unique[menu.DEFEAT] = true
+	var fits_comic := true
+	for words: String in unique:
+		fits_comic = fits_comic and words.split("\n").size()<=4
+		for row: String in words.split("\n"):
+			fits_comic = fits_comic and ThemeDB.fallback_font.get_string_size(row,0,-1,34).x<=648
+	check(fits_comic,"comic text fits_comic 648px bubble at 34px")
+	check(menu.save.stars()==90 and SaveManager.MILESTONES==[10,20,35,65] and menu.save.data.unlocked_stage==29,"90 stars milestones and sequential 30 stages")
+	check(maps and faces==127 and menu.FACES[0].resource_path.ends_with("villain_leonid.webp"),"5 maps, 7 portraits, briefs, sirens, boss music, victory, next")
+	check(menu.screen==menu.Screen.FINAL and menu.save.data.rescued_mask==31 and menu.DEFEAT.contains("пироги"),"final Leonid and 5 flags")
+	menu.advance()
+	await process_frame
+	var c: Node2D = menu.credits
+	var y: float = c.scroll.position.y
+	c._process(0.2)
+	check(c.ART.get_size()==Vector2(1024,576) and c.ART.resource_path.ends_with("credits_duo.webp") and c.scroll.position.y<y and rack.current==7,"16:9 art and scrolling credits music")
+	var band_center_16: float = c.origin.x+500.0*c.factor
+	var centered_16: bool = is_equal_approx(c.scroll.position.x,(band_center_16-434.0*c.factor)*0.5)
+	var credits_origin: Vector2 = c.origin
+	var credits_factor: float = c.factor
+	c.origin = Vector2(166,0)
+	c.factor = 1.0
+	c._process(0)
+	var band_center_20: float = c.origin.x+500.0*c.factor
+	var centered_20: bool = is_equal_approx(c.scroll.position.x,(band_center_20-434.0*c.factor)*0.5) and is_equal_approx(c.scroll.position.x,116.0)
+	c.origin = credits_origin
+	c.factor = credits_factor
+	c._process(0)
+	check(centered_16 and centered_20,"credits text scrolls exactly centred in the dark band at 16:9 and 20:9")
+	check(c.TEXT==["КВАНТОВЫЙ ДИНО-ЗМЕЙ: ОТРЯД АРТЁМА","Руководитель и главный создатель игры — "+preload("res://src/author.gd").NAME,"Отряд героев: Командир Артём · Тёма-Щит · Тихомир · Навигатор Яна","Дино-База: Доктор Екатерина · Профессор Ирина","Главный изобретатель технозмей: Техно-Гений Леонид","Сделано вместе"],"exact credits and final line")
+	var gap_ok := true
+	for j: int in 5:
+		var row: Label = c.scroll.get_child(j)
+		gap_ok = gap_ok and row.position.y+row.size.y<c.scroll.get_child(j+1).position.y
+	check(gap_ok,"credits typography no overlap")
+	menu.back()
+	menu.press(menu.FREE.get_center())
+	menu.arena.sim.tick = 1330
+	menu.arena.back()
+	menu.arena.back()
+	await process_frame
+	check(menu.screen==menu.Screen.RESULTS and menu.payout.coins>=18,"arena exit after 20s shows summary")
+	menu.advance()
+	menu.arena.sim.tick = 1560
+	menu.arena.sim.trails[0].hit = true
+	menu.arena._physics_process(Simulation.DT)
+	await process_frame
+	check(menu.screen==menu.Screen.RESULTS and menu.payout.cups<=0,"arena death summary")
+	menu.back()
+	var persisted := SaveManager.new(fixture_dir)
+	persisted.restore()
+	check(persisted.data.settings.debug_hud and persisted.stars()==90 and persisted.data.rescued_mask==31 and persisted.data.stats.bosses_defeated==5,"stored debug setting, rescues and stars")
+	menu.quit_requested.connect(func(): exited=true)
+	menu.press(menu.EXIT.get_center())
+	check(menu.screen==menu.Screen.HOME and exited,"credits back, exit")
+	menu.home()
+	menu.press(menu.CAMPAIGN.get_center())
+	menu.press(menu.region(0).get_center())
+	menu.press(menu.slot(0).get_center())
+	check(menu.screen==menu.Screen.BRIEF and not menu.arena and menu.card==0,"reread a completed comic")
+	for j: int in 4:
+		menu.press(menu.NEXT.get_center())
+	check(menu.screen==menu.Screen.TASK,"comic advances to task card")
+	menu.press(menu.NEXT.get_center())
+	check(menu.screen==menu.Screen.PLAY,"task card starts battle")
+	menu.home()
+	menu.brief(0,0)
+	check(menu.screen==menu.Screen.BRIEF and not menu.arena,"won stage always shows briefing")
+	menu.home()
+	menu.free()
+	await process_frame
+
+func sectors() -> void:
+	var start := true
+	var sirens := true
+	var timings := true
+	var patterns := true
+	var biomes := true
+	for i: int in 5:
+		var s := Simulation.new(6317,500,i)
+		var m := s.mission
+		start = start and s.actors==[11,12,13,13,14][i] and s.event==ArenaPowers.Event.EGG and m.required==Mission.NEED[i] and m.lives==4
+		var p := s.trails[0].body[0]
+		s.trails[0].body[0] = m.zones.point[0]
+		m.terrain(s)
+		if i==0: s.charge(1)
+		match i:
+			0: biomes = biomes and s.bonus_zone and s.mega_charge==2
+			1: biomes = biomes and m.zone_state(0,83)==1 and m.zone_state(0,84)==2 and m.zone_state(0,173)==2 and m.zone_state(0,174)==0
+			2: biomes = biomes and m.speed>1 and m.steering==0.88
+			3: biomes = biomes and m.turbo==150 and s.mega_charge==12 and m.zone_state(0,1)==0
+			4: biomes = biomes and s.bonus_zone and m.zone_state(0,210)==1 and m.zone_state(0,282)==3
+		s.trails[0].body[0] = p
+		s.tick = 7800
+		s.score = m.required
+		s.trails[0].mass = Trail.THRESHOLD[4]
+		m.update(s)
+		sirens = sirens and m.siren==120 and (s.sound_mask&(1<<ArenaPowers.Sound.SIREN))!=0
+		for j: int in 119:
+			m.update(s)
+		sirens = sirens and m.phase==Mission.Phase.SIREN
+		m.update(s)
+		sirens = sirens and m.phase==Mission.Phase.FIGHT and m.boss.distance_to(p)>=600 and m.armor==Mission.ARMOR[i] and m.mine_count in [2,3]
+		for j: int in 62:
+			m.advance_boss(s)
+		timings = timings and m.attack==Mission.Attack.WARN and m.timer==(50 if i==2 else 56)
+		for j: int in m.timer-1:
+			m.advance_boss(s)
+		timings = timings and m.attack==Mission.Attack.WARN
+		m.advance_boss(s)
+		timings = timings and m.attack==Mission.Attack.STRIKE
+		var before := m.boss
+		for j: int in 7:
+			m.advance_boss(s)
+		match i:
+			0: patterns = patterns and absf(before.distance_to(m.boss)-129.5)<0.02
+			1: patterns = patterns and m.lava.pool.available==15 and m.lava.left[0]==300
+			2: patterns = patterns and m.ice.pool.available==17
+			3: patterns = patterns and m.swarm.pool.available==4 and m.swarm.left[0]==360
+			4:
+				for phase: int in range(1,5):
+					m.armor = m.start_armor+1-phase
+					m.lava.clear()
+					m.begin_warning(p)
+					m.strike()
+					before = m.boss
+					for j: int in 7:
+						m.advance_boss(s)
+					patterns = patterns and m.pattern==phase and (m.lava.pool.available<16)==(phase>=2) and m.fires()==(phase>=3) and m.drones()==(phase==4) and absf(before.distance_to(m.boss)-(168 if phase==4 else 129.5))<0.02
+	check(start,"biome populations, egg goals and lives")
+	check(biomes,"amber geyser ice turbo reactor")
+	check(sirens,"120 tick sirens distance mines armor")
+	check(timings,"5 warning durations before strike")
+	check(patterns,"ram lava ice drones and four Rex phases")
+	var sim := Simulation.new(6317,500,4)
+	var boss := sim.mission
+	boss.enter_boss(sim)
+	boss.boss = sim.trails[0].body[7]
+	boss.attack = Mission.Attack.STRIKE
+	var contact := boss.boss
+	boss.contacts(sim)
+	check(absf(boss.boss.distance_to(contact)-100)<0.1,"boss knockback")
+	check(boss.last_hit==Mission.TARGET and boss.armor==Mission.ARMOR[4]-1 and sim.impact and boss.stun==42 and boss.immunity==120 and sim.coins.count>45,"body counter, loot, vibration, stun")
+	for j: int in 119:
+		boss.advance_boss(sim)
+	check(not boss.damage(sim,Mission.MINE) and boss.armor==Mission.ARMOR[4]-1 and boss.immunity==1,"no double hit for 120 ticks")
+	boss.advance_boss(sim)
+	boss.boss = boss.mines.point[0]
+	boss.contacts(sim)
+	check(boss.last_hit==Mission.MINE and boss.mine_cd[0]==240 and boss.armor==Mission.ARMOR[4]-2,"reactor mine hit")
+	boss.immunity = 0
+	sim.mega_ticks = 3
+	boss.boss = sim.trails[0].body[0]
+	boss.contacts(sim)
+	check(boss.armor==Mission.ARMOR[4]-3 and boss.last_hit==Mission.RAM,"mega ram")
+	sim.mega_ticks = 0
+	sim.trails[0].hit = true
+	sim.resolve()
+	var head := sim.trails[0].body[0]
+	check(boss.lives==3 and sim.trails[0].grace==2.2 and boss.armor==Mission.ARMOR[4]-3 and head.distance_to(boss.boss)>260 and sim.hulls.nearest(head,260,0,Trail.CAP)<0,"safe respawn keeps boss armor")
+	sim.trails[0].grace = 0
+	sim.rebuild_hulls()
+	boss.ice.add(head-Vector2(70,0),Vector2(140,0),60)
+	boss.hazards(sim)
+	boss.terrain(sim)
+	check(boss.slow==209 and is_equal_approx(boss.speed,0.6),"swept projectile slow")
+	boss.ice.add(head-Vector2(70,0),Vector2(140,0),60)
+	boss.hazards(sim)
+	check(boss.hurt,"second ice projectile damage")
+	boss.hurt = false
+	boss.swarm.add(sim.trails[1].body[0],Vector2.ZERO,360)
+	boss.hazards(sim)
+	check(boss.swarm.pool.available==7,"drones ignore bots")
+	boss.swarm.clear()
+	var loot := sim.crystal.count
+	boss.swarm.add(sim.trails[0].body[7],Vector2.ZERO,360)
+	boss.hazards(sim)
+	check(boss.swarm.pool.available==8 and not boss.hurt and sim.crystal.count==loot+2 and sim.mega_charge==25 and sim.sound_mask&(1<<ArenaPowers.Sound.BOOM)!=0,"tail intercepts drone and gets loot")
+	sim.mega_ticks = 1
+	boss.swarm.add(head,Vector2.ZERO,360)
+	boss.hazards(sim)
+	check(boss.swarm.pool.available==8 and not boss.hurt,"mega destroys drone")
+
+# Keep the last phase alive, refill expired hazards outside the timing window.
+func stress(s: Simulation) -> void:
+	var m := s.mission
+	m.lives = 3
+	m.armor = 1
+	m.phase = Mission.Phase.FIGHT
+	if m.ice.pool.available>=20:
+		m.ice.add(m.boss,(s.trails[0].body[0]-m.boss).normalized()*11,170)
+	if m.lava.pool.available>=12:
+		m.lava.add(m.boss,Vector2.ZERO,300)
+	if m.swarm.pool.available>=6:
+		m.swarm.add(m.boss,Vector2.RIGHT*4,360)
+
+func rex() -> void:
+	var s := Simulation.new(6317,500,4,5,legendary())
+	s.deck.mask = 33
+	s.mission.enter_boss(s)
+	var elapsed := 0
+	var count := 0
+	var mem := 0
+	var delta := 0
+	for i: int in 6600:
+		stress(s)
+		var direction := Vector2.from_angle(i*0.015)
+		if i==600:
+			mem = OS.get_static_memory_usage()
+			count = int(Performance.get_monitor(Performance.OBJECT_COUNT))
+		var t := Time.get_ticks_usec()
+		s.step(direction,i%70<17)
+		if i>=600:
+			elapsed += Time.get_ticks_usec()-t
+			delta = maxi(delta,absi(OS.get_static_memory_usage()-mem))
+	var net := OS.get_static_memory_usage()-mem
+	var diff := int(Performance.get_monitor(Performance.OBJECT_COUNT))-count
+	print("REX BENCH warmup=600 samples=6000 mean_us=",elapsed/6000.0," NET static_bytes=",net," objects=",diff," drift=",delta," warnings=",s.mission.warned)
+	check(s.tick==6600 and s.mission.warned>3 and elapsed<9000000 and net==0 and diff==0 and delta==0,"Rex 6000 real steps budget")
+	var a: Node2D = load("res://arena.tscn").instantiate()
+	a.sector = 4
+	a.profile = legendary()
+	a.season_mode = 1
+	root.add_child(a)
+	a.sim.deck.mask = 33
+	await process_frame
+	await process_frame
+	check(a.hat.visible and a.weather.pieces.size()==38 and a.weather.season==1 and a.governor.mode==0,"Rex winter gear, hat, flakes and Auto")
+	a.sim.mission.enter_boss(a.sim)
+	delta = 0
+	var frozen := 0
+	var start_tick: int = a.sim.tick
+	for i: int in 1440:
+		# A winning hit also ends the scene. Rearm before the next sample.
+		if a.sim.mission.phase>=Mission.Phase.BURST:
+			a.ended = false
+		stress(a.sim)
+		a.pilot.boost_id = 1 if i%70<17 else -1
+		if i%390==0:
+			a.sim.radio.say(0)
+		a.pilot.course = Vector2.from_angle(i*0.015)
+		if i==240:
+			mem = OS.get_static_memory_usage()
+			count = int(Performance.get_monitor(Performance.OBJECT_COUNT))
+		if a.hitstop:
+			frozen += 1
+		a._physics_process(Simulation.DT)
+		a._process(Simulation.DT)
+		if i>=240:
+			delta = maxi(delta,absi(OS.get_static_memory_usage()-mem))
+	net = OS.get_static_memory_usage()-mem
+	diff = int(Performance.get_monitor(Performance.OBJECT_COUNT))-count
+	print("REX FRAME samples=1200 net_bytes=",net," objects=",diff," drift=",delta," warnings=",a.sim.mission.warned)
+	check(a.sim.mission.warned>1 and a.sim.tick+frozen==start_tick+1440 and delta==0 and net==0 and diff==0,"Rex scene 1200 physics draw pairs")
+	a.free()
+
+func evolution() -> void:
+	var s := Trail.new()
+	s.reset(Vector2(400,200),0,15)
+	var fits := true
+	for i: int in 6:
+		s.mass = Trail.THRESHOLD[i]
+		s.advance(0,4)
+		fits = fits and s.level==i+1 and is_equal_approx(s.girth,0.80+0.32*i) and is_equal_approx(s.hit_radius,s.girth*16) and absf(s.body[0].distance_to(s.body[1])-18*s.girth)<0.001
+	check(fits and is_equal_approx(s.girth,2.4),"6 thickness levels, path gap, collision radius")
+	var sim := Simulation.new(98,0,0,0)
+	var a := sim.trails[0]
+	var b := sim.trails[1]
+	var p := a.body[0]
+	a.mass = Trail.THRESHOLD[3]
+	a.grace = 0
+	b.reset(p,0,12)
+	sim.rebuild_hulls()
+	sim.resolve()
+	check(sim.kills==1 and sim.head_eats==1 and sim.mega_charge==12 and a.mass>123 and sim.crashes==0,"eat smaller head with 2 levels")
+	var count := a.count
+	var old := sim.crystal.count
+	a.hit = true
+	sim.resolve()
+	check(a.level==3 and a.mass==180 and a.count<count and sim.crystal.count>=old+8 and sim.mission.lives==3,"lose full level and spill gems")
+	a.mass = 15
+	a.hit = true
+	sim.resolve()
+	check(a.level==1 and a.mass==15,"level floor")
+	sim = Simulation.new(105,0)
+	a = sim.trails[0]
+	b = sim.trails[6]
+	b.reset(a.body[0]+Vector2(39,0),0,3)
+	b.mass = 525
+	b.grace = 0
+	a.grace = 0
+	sim.rebuild_hulls()
+	sim.resolve()
+	check(sim.crashes==1 and sim.kills==0,"predator survives bare head-on hit")
+	sim = Simulation.new(106,0)
+	a = sim.trails[0]
+	a.mass = Trail.THRESHOLD[5]
+	sim.crystal.put(a.body[0]+Vector2(65,0))
+	sim.collect(0)
+	check(sim.score==1,"wide pickup radius")
+	a.mass = 15
+	b = sim.trails[6]
+	b.reset(Simulation.TRAPS[0],0,18)
+	b.mass = 525
+	b.grace = 0
+	a.reset(Simulation.TRAPS[0]+Vector2(0,240),0,15)
+	sim.rebuild_hulls()
+	sim.resolve()
+	check(sim.kills==1 and sim.trap_ready[0]==600,"lead predator into mine")
+	var prey := 0
+	var mids := 0
+	var giants := 0
+	for i: int in range(1,sim.actors):
+		if sim.trails[i].level<3: prey += 1
+		elif sim.trails[i].level<5: mids += 1
+		else: giants += 1
+	check(prey>0 and mids>0 and giants==5,"mixed ecosystem")
+
+func giant_checks() -> void:
+	var sim := Simulation.new(101,50,4,5)
+	var m := sim.mission
+	sim.score = m.required-1
+	sim.trails[0].mass = Trail.THRESHOLD[4]
+	m.update(sim)
+	check(m.phase==Mission.Phase.GATHER and m.portal_energy==m.required-1,"portal counts every crystal")
+	sim.score += 1
+	m.update(sim)
+	check(m.phase==Mission.Phase.SIREN and m.portal_energy==m.required and sim.tick==0,"portal and combat level")
+	m.enter_boss(sim)
+	m.mine_cd[0] = 1
+	m.hazards(sim)
+	var in_range := true
+	for k: int in 3:
+		var dist := sim.trails[0].body[0].distance_to(m.mines.point[k])
+		in_range = in_range and dist>=260 and dist<=460
+	check(in_range,"mines in sight")
+	var old := m.boss_trail.body[14]
+	for i: int in 50:
+		m.advance_boss(sim)
+	check(m.boss_trail.count==36 and is_equal_approx(m.boss_trail.girth,2.6) and old.distance_to(m.boss_trail.body[14])>10,"moving 36 link Rex")
+	sim.mega_charge = 100
+	sim.activate()
+	m.boss = sim.trails[0].body[0]
+	m.contacts(sim)
+	check(m.armor==m.start_armor-1 and sim.boss_hit_this_mega,"one plate per mega")
+	for i: int in 150:
+		m.advance_boss(sim)
+	m.boss = sim.trails[0].body[0]
+	m.contacts(sim)
+	check(m.armor==m.start_armor-1 and m.boss.distance_to(sim.trails[0].body[0])>99,"repeat ram bounces even after immunity")
+	sim.mega_ticks = 0
+	sim.mega_charge = 100
+	sim.activate()
+	m.boss = sim.trails[0].body[0]
+	m.contacts(sim)
+	check(m.armor==m.start_armor-2 and not m.rage,"next mega rearmed")
+	m.immunity = 0
+	check(not m.damage(sim,Mission.MINE) and m.armor==m.start_armor-2,"no second plate by stacking a mine during mega")
+	sim.mega_ticks = 0
+	m.damage(sim,Mission.MINE)
+	m.immunity = 0
+	m.damage(sim,Mission.MINE)
+	if not m.rage:
+		m.immunity = 0
+		m.damage(sim,Mission.MINE)
+	m.begin_warning(sim.trails[0].body[0])
+	check(m.rage and m.armor==m.start_armor-5 and m.speed_factor==1.24 and m.drones() and m.fires(),"Rex half armor rage combined attack")
+	sim.mega_ticks = 0
+	sim.trails[0].grace = 0
+	sim.trails[0].body[0] = m.boss_trail.body[10]
+	m.hurt = false
+	m.contacts(sim)
+	check(not m.hurt and m.stun>0,"stun disables body damage")
+	m.stun = 0
+	m.contacts(sim)
+	check(m.hurt,"armored body collision")
+	sim = Simulation.new(50,0,2,3)
+	m = sim.mission
+	sim.tick = 2400
+	sim.goals.boundary(sim)
+	sim.event_pos = sim.trails[0].body[0]
+	var first := sim.event_pos
+	sim.egg_progress = 149
+	sim.events(false)
+	m.update(sim)
+	check(sim.goals.storm_age>=0 and m.phase==Mission.Phase.GATHER and m.escort_carrying and sim.eggs==1 and m.escort_done==0,"storm and first egg start escort")
+	sim.trails[0].hit = true
+	sim.resolve()
+	check(m.escort_waiting and not m.escort_carrying and sim.overdrive==1 and not sim.overdrive_ticks,"lost life leaves baby waiting and resets drive")
+	sim.trails[0].body[0] = m.escort_pos
+	m.update(sim)
+	check(m.escort_carrying and not m.escort_waiting and m.portal_pos.distance_to(first)>900,"recover baby")
+	sim.trails[0].body[0] = m.portal_pos
+	m.update(sim)
+	check(m.escort_done==1 and m.escort_delay==120 and sim.hitstop_req==3,"first portal delivery")
+	for j: int in 119:
+		sim.tick += 1
+		m.update(sim)
+	check(sim.event==ArenaPowers.Event.NONE and m.next_egg_ticks==1,"second egg stays hidden through tick 119")
+	sim.tick += 1
+	m.update(sim)
+	check(sim.event==ArenaPowers.Event.EGG and sim.event_pos.distance_to(first)>=400 and m.next_egg_ticks==0,"second egg at new site on tick 120")
+	sim.trails[0].body[0] = sim.event_pos
+	sim.egg_progress = 149
+	sim.events(false)
+	m.update(sim)
+	sim.trails[0].body[0] = m.portal_pos
+	m.update(sim)
+	check(sim.eggs==2 and m.phase==Mission.Phase.WON and m.escort_done==2 and not m.escort_carrying,"second egg completes escort")
+	var h := Simulation.new(43,0,4,0)
+	h.kills = Mission.HUNT_KILLS[4]-1
+	h.mission.update(h)
+	check(h.mission.phase==Mission.Phase.GATHER,"hunt requires level as well as kills")
+	h.trails[0].mass = Trail.THRESHOLD[4]
+	h.kills = Mission.HUNT_KILLS[4]
+	h.mission.update(h)
+	check(h.mission.phase==Mission.Phase.WON,"last hunt level 5 and 15 kills")
+
+func contracts() -> void:
+	var s := Simulation.new(12,0)
+	var g := s.goals
+	g.job = 2
+	g.order[1] = 3
+	g.order[2] = 6
+	s.kills = 3
+	g.update(s)
+	s.head_eats = 2
+	g.update(s)
+	s.pickups = 3
+	g.update(s)
+	check(g.done==3 and g.cups==30 and g.bonus==75 and g.job==g.order[3] and g.notice==135,"three contracts and next rotation")
+	var ok := true
+	for i: int in 7:
+		ok = ok and RunGoals.rank_for(RunGoals.CUPS[i])==i and (not i or RunGoals.rank_for(RunGoals.CUPS[i]-1)==i-1)
+	check(ok,"seven rank boundaries")
+	s.trails[0].mass = 990
+	g.job = 4
+	g.baseline = 0
+	for i: int in 1199:
+		g.update(s)
+	check(not g.king and g.place==1,"no early king bonus")
+	g.update(s)
+	g.update(s)
+	check(g.king and g.bonus==115 and g.cups==50 and s.sparks.available<Simulation.SPARKS,"king 20s once, sparks and bonus")
+	g.place = 10
+	g.cups = 0
+	check(g.delta(true,1350)==-10 and g.delta(false,1350)>0,"early death vs normal finish")
+	s.tick = 4799
+	s.goals.boundary(s)
+	var largest := s.edge
+	for i: int in 1200:
+		s.tick += 1
+		g.boundary(s)
+		largest = maxf(largest,s.edge)
+	check(is_equal_approx(largest,32+4032*0.15) and s.edge==32 and g.next_storm==9600 and s.crystal.count>=40,"shrink 30 percent over 20s then return, center loot")
+	var feed := RadioFeed.new()
+	feed.say(RadioFeed.Cue.EAT)
+	feed.say(RadioFeed.Cue.LAST)
+	feed.update()
+	check(feed.active==RadioFeed.Cue.LAST and feed.left==180 and feed.cooldown==240,"radio priority and duration")
+	for i: int in 239:
+		feed.update()
+	check(feed.active==-1 and feed.cooldown==1,"radio 4s cooldown")
+	feed.update()
+	check(feed.active==RadioFeed.Cue.EAT,"radio queued line")
+	var used := 0
+	var mem := OS.get_static_memory_usage()
+	for i: int in RadioFeed.LINES.size():
+		feed.say(i)
+		for j: int in 240:
+			feed.update()
+		if feed.active>=0:
+			used |= 1<<RadioFeed.WHO[feed.active]
+	feed = RadioFeed.new()
+	var rotated := true
+	for k: int in 3:
+		for j: int in 180:
+			feed.update()
+		feed.say(0)
+		var prev := feed.rotation[0]
+		for j: int in 240:
+			feed.update()
+		rotated = rotated and feed.rotation[0]!=prev
+	check(rotated,"radio rotation without repeat")
+	check(used==127 and RadioFeed.FACES.size()==7 and OS.get_static_memory_usage()==mem,"all seven radio voices and stable bytes")
+
+func put_text(path: String, text: String) -> void:
+	var out := FileAccess.open(path,FileAccess.WRITE)
+	out.store_string(text)
+	out.close()
+
+func saves() -> void:
+	var folder := fixture_dir.path_join("save")
+	DirAccess.make_dir_recursive_absolute(folder)
+	var manager := SaveManager.new(folder)
+	manager.restore()
+	var d := manager.data
+	check(manager.open(0) and not manager.open(1) and not manager.failed and d.talents.size()==6 and d.equipped==[-1,-1,-1,-1] and d.active_companion==-1 and d.unlocked_skins==1 and d.stats.runs==0,"schema 2 defaults")
+	var s := Simulation.new(38,0,0,0)
+	var m := s.mission
+	s.tick = Mission.LIMIT_SECONDS[0]*60+1
+	m.phase = Mission.Phase.WON
+	m.lives = 1
+	check(m.stars(s.tick,0)==1 and m.stars(s.tick,1)==3 and m.stars(2500,0)==3,"one heart, bonus independent of lives")
+	m.lives = 2
+	check(m.stars(s.tick,0)==2 and m.stars(s.tick,1)==3 and m.stars(2500,0)==3,"two hearts, timing or egg")
+	m.lives = 3
+	var first := manager.settle(s,true,false)
+	var coins: int = d.coins
+	d.seasons_seen_mask = 1
+	check(first.stars==3 and first.fresh==3 and first.coins==65 and d.unlocked_stage==1,"first win and 15 per star")
+	check(manager.settle(s,true,false).is_empty() and d.coins==coins and d.stats.runs==1,"settled once")
+	s = Simulation.new(41,0,0,0)
+	s.mission.phase = Mission.Phase.WON
+	s.mission.lives = 1
+	var retry := manager.settle(s,true,false)
+	check(retry.fresh==0 and retry.coins==20 and d.stage_stars[0]==3 and d.unlocked_stage==1,"replay keeps record with no repeated star bonus")
+	var locked := Simulation.new(33,0,4)
+	locked.mission.phase = Mission.Phase.WON
+	check(manager.settle(locked,true,false).is_empty(),"locked stage never pays")
+	d.trophies = 7
+	s = Simulation.new()
+	s.tick = 1400
+	s.goals.place = 12
+	var fallen := manager.settle(s,false,true)
+	check(fallen.cups==-7 and d.trophies==0,"trophy floor")
+	s = Simulation.new()
+	s.tick = 1800
+	s.goals.place = 3
+	s.goals.best = 5
+	s.goals.cups = 10
+	s.goals.bonus = 25
+	var win := manager.settle(s,false,false)
+	check(win.cups==28 and win.coins==43 and win.xp>0,"arena top five level contract payout")
+	d.settings.debug_hud = true
+	d.inventory.append({"slot":2,"tier":3})
+	d.equipped[2] = 0
+	d.talents[0] = 4
+	manager.save()
+	manager.save()
+	var copy := SaveManager.new(folder)
+	copy.restore()
+	check(copy.data==manager.data and not FileAccess.file_exists(manager.path+".tmp"),"save round trip, all settings inventory and stats")
+	put_text(manager.path,"{broken")
+	copy.restore()
+	check(copy.data==manager.data and copy.valid(copy.read(copy.path)) and copy.valid(copy.read(copy.path+".bak")),"bad JSON recovered and repaired from bak")
+	put_text(manager.path,"{}")
+	put_text(manager.path+".bak","bad")
+	copy.restore()
+	check(copy.data.coins==0 and copy.data.unlocked_stage==0 and copy.data.schema==2 and not copy.failed,"reset when both corrupt")
+	var legacy := fixture_dir.path_join("legacy")
+	DirAccess.make_dir_recursive_absolute(legacy)
+	put_text(legacy.path_join("save_v1.json"),JSON.stringify({"schema":1,"coins":52,"crystals":900,"xp":210,"settings":{"tap":true}}))
+	var migration := SaveManager.new(legacy)
+	migration.restore()
+	check(migration.data.schema==2 and migration.data.pilot_level==2 and migration.data.coins==82 and migration.data.total_crystals==900 and migration.data.settings.tap,"v1 migration")
+
+	for dirname: String in [folder,legacy,fixture_dir]:
+		for file: String in ["save_v1.json","save_v2.json","save_v2.json.bak"]:
+			var path := dirname.path_join(file)
+			if FileAccess.file_exists(path):
+				DirAccess.remove_absolute(path)
+		DirAccess.remove_absolute(dirname)
+
+func kit(ids: Array,rarity: int = 3,lv: int = 5,pet: int = -1) -> BonusProfile:
+	var d := SaveManager.new().data
+	for id: int in ids:
+		d.equipped[id/3] = d.inventory.size()
+		d.inventory.append({"id":id,"level":lv,"rarity":rarity})
+	if pet>=0:
+		d.active_companion = pet
+		d.rescued_mask = 1<<pet
+	return PROFILE.new(d)
+
+func meta_tests() -> void:
+	var save := SaveManager.new(fixture_dir)
+	var d := save.data
+	save.award_xp(199)
+	check(d.pilot_level==1 and not d.coins,"no premature pilot award")
+	save.award_xp(601)
+	check(d.pilot_level==5 and d.gold_chests==1 and d.coins==120,"levels 2 to 5, four rewards and chest")
+	save.award_xp(12000)
+	save.award_xp(10)
+	check(d.pilot_level==20 and d.xp==3800 and d.coins==570 and d.gold_chests==4 and is_equal_approx(PROFILE.new(d).coins,1.38),"pilot cap 20, 19 rewards, 4 gold keys")
+	d = save.blank()
+	save.data = d
+	check(save.chest(false)<0 and save.chest(true)<0 and d.coins==0,"no negative chest credit")
+	d.coins = 5000
+	var ok := true
+	var seq := [0,69,70,96,97,99,0,54,55,91,0,92,99]
+	var expected := [0,0,1,1,2,2,1,1,2,2,2,3,3]
+	for i: int in seq.size():
+		var k := save.chest(i>=6,seq[i])
+		ok = ok and k==i and d.inventory[k].rarity==expected[i]
+	check(ok and d.chest_pity==2 and d.xp==570 and d.coins==360,"chest roll edges 70/27/3, 55/37/8 and fifth gold pity")
+	d.inventory = [{"id":8,"rarity":2,"level":1},{"id":1,"rarity":0,"level":1},{"id":8,"rarity":2,"level":5},{"id":5,"rarity":1,"level":4},{"id":8,"rarity":2,"level":3},{"id":9,"rarity":3,"level":4}]
+	d.equipped = [1,3,0,5]
+	var k := GearCatalog.fuse(d,4)
+	check(k==2 and d.inventory.size()==4 and d.inventory[k].level==5 and d.inventory[k].rarity==3 and d.equipped==[0,1,2,3],"3 to 1, max level and remap equipped copies and unrelated slots")
+	check(GearCatalog.fuse(d,k)==-1 and not GearCatalog.upgrade(d,k),"legend and level caps")
+	check(GearCatalog.cost(d.inventory[3])==616,"legend 1.4 cost")
+	d.coins = 960
+	ok = true
+	for j: int in 4:
+		ok = ok and GearCatalog.cost(d.inventory[0])==[80,160,280,440][j] and GearCatalog.upgrade(d,0)
+	check(ok and d.coins==0 and d.inventory[0].level==5 and not GearCatalog.upgrade(d,1),"upgrade exact prices to 5, no overdraft")
+	d = save.blank()
+	save.data = d
+	d.coins = 13200
+	for j: int in 6:
+		for v: int in 5:
+			GearCatalog.train(d,j)
+	var b := PROFILE.new(d)
+	check(Simulation.new(17,0,-1,2,b).trails[0].count==25,"five starting length upgrades add ten actual links")
+	check(d.coins==0 and b.start_mass==25 and is_equal_approx(b.dash,1.3) and is_equal_approx(b.magnet,21.6) and is_equal_approx(b.charge,1.3) and b.guard==1.5 and is_equal_approx(b.coins,1.3) and not GearCatalog.train(d,0),"six talent branches, five steps and prices")
+	d.coins = 7000
+	ok = true
+	for j: int in 8:
+		ok = ok and GearCatalog.recolor(d,j) and PROFILE.new(d).skin==j
+	check(ok and d.coins==0 and d.unlocked_skins==255,"8 skins with exact prices")
+	d.unlocked_skins = 1
+	for j: int in [11,17,29]:
+		d.stage_stars[j] = 1
+	d.seasons_seen_mask = 22
+	save.unlock_skins()
+	check(d.unlocked_skins==135,"2-6, 3-6 and 5-6 skin unlocks")
+	save.save()
+	var copy := SaveManager.new(fixture_dir)
+	copy.restore()
+	check(copy.data==d,"skin, talents and unlocks persisted")
+
+func rpg_tests() -> void:
+	var s := Simulation.new(1,0,4,5,legendary())
+	var early := Simulation.new(8,0,0,5)
+	early.trails[0].mass = Trail.THRESHOLD[2]
+	early.score = early.mission.required-1
+	early.crystal.put(Simulation.CENTER)
+	early.step(Vector2.RIGHT,false)
+	check(early.mission.phase==Mission.Phase.SIREN and early.tick==1,"last crystal triggers same-tick siren")
+	var p := s.trails[0].body[0]
+	var m := s.mission
+	m.enter_boss(s)
+	check(m.lives==5 and m.max_lives==5 and s.bonus.gap==0,"Titan Aegis fifth life and legendary blade gap")
+	m.ice.add(p+Vector2(112,0),Vector2.ZERO,60)
+	m.swarm.add(p+Vector2(90,4),Vector2.ZERO,150)
+	s.deck.update(s,m,true)
+	check(m.ice.pool.available==24 and m.swarm.pool.available==8,"blade cuts ice and drone")
+	check(s.deck.mines.pool.available==5 and s.deck.mine_cd==72,"Supernova deploys one mine")
+	s.trails[1].reset(s.deck.mines.xy[0],0,18)
+	s.deck.update(s,m,true)
+	check(s.deck.kills[1] and s.deck.mines.pool.available==6,"Supernova catches pursuer")
+	s.resolve()
+	check(s.kills==1,"mine kill credited once")
+	s.trails[0].mass = Trail.THRESHOLD[1]
+	s.trails[1].reset(p,0,12)
+	s.rebuild_hulls()
+	s.resolve()
+	check(s.head_eats==1 and kit([2],2).gap==1 and kit([2],3).gap==0,"legendary head eat with one level, epic needs +1, legendary eats equals")
+	s.mega_charge = 0
+	s.charge(50)
+	check(s.mega_charge==88 and s.overdrive==3,"Heart of Metatron charge speed")
+	s.mega_charge = 100
+	m.ice.add(p-Vector2(120,0),Vector2.ZERO,60)
+	s.activate()
+	check(s.mega_ticks==420 and s.deck.pulse==24 and m.ice.pool.available==24,"Metatron wave clears rear ice and adds 1.5 s")
+	s = Simulation.new(3,0,-1,2,kit([0,3,6,9]))
+	s.trails[0].mass = Trail.THRESHOLD[2]
+	s.trails[1].reset(p+Vector2(71,0),PI,12)
+	s.rebuild_hulls()
+	s.resolve()
+	check(s.head_eats==1 and s.trails[0].mass==Trail.THRESHOLD[2]+13,"fang reach +45 and enemy mass +15 percent")
+	check(s.trails[0].grace==3.7 and is_equal_approx(s.bonus.dash,1.28),"carbon scales and raptor speed")
+	s.crystal.put(p)
+	s.collect(0)
+	s.crystal.put(p)
+	s.collect(0)
+	check(s.score==3 and s.bonus.coins==1.5,"greed fractional score carry and money")
+	s = Simulation.new(4,0,-1,2,kit([1,4,7,10]))
+	s.trails[1].reset(p+Vector2(150,0),0,15)
+	s.tick = 1919
+	s.step(Vector2.DOWN,false)
+	check(s.modules[1]>0 and s.bonus.period==1920 and kit([4],0,1).period==3000,"Ankylo timed free shield")
+	check(absf(s.trails[1].body[0].distance_to(p+Vector2(150,0))-226*1.22*1.32*s.bonus.cold/60)<0.001 and s.trails[0].angle>0.14,"cryo front slow and turn turbine")
+	var k := s.crystal.put(p+Vector2(150,0))
+	s.pickup_special(p)
+	check(s.gems.point[k].x<p.x+150,"magnet core attraction")
+	s = Simulation.new(7,0,-1,2,kit([5]))
+	s.trails[1].reset(p+Vector2(12,0),PI,19)
+	s.trails[1].mass = Trail.THRESHOLD[1]
+	s.trails[0].grace = 0
+	s.attach(1)
+	s.rebuild_hulls()
+	s.resolve()
+	check(s.deck.pulse==24 and s.trails[1].body[0].distance_to(p)>60,"Aegis shield repels")
+	s = Simulation.new(21,0,0)
+	s.deck.mask = 63
+	s.trails[0].mass = Trail.THRESHOLD[2]
+	s.tick = 8
+	s.deck.update(s,s.mission,false)
+	check(s.deck.fire.pool.available==15 and s.deck.fire.left[0]==120,"16 fire traps, 2 seconds")
+	s.trails[1].reset(s.deck.fire.xy[0],0,15)
+	s.deck.update(s,s.mission,false)
+	check(s.deck.kills[1] and s.deck.slows[1]==90,"fire hits and slows")
+	s.energy = 0.1
+	s.resolve()
+	check(s.energy==1 and s.battle_money==3 and s.mega_charge==16,"vampire, armored tail coins and charge")
+	s.mission.enter_boss(s)
+	s.mission.damage(s,Mission.MINE)
+	check(s.battle_money==10 and s.mega_charge==30,"armored tail on boss hit")
+	s.mission.swarm.add(p+Vector2(181,0),Vector2.ZERO,90)
+	s.tick = 188
+	s.deck.update(s,s.mission,false)
+	check(s.deck.zap==16 and s.mission.swarm.pool.available==8,"shock hits nearest drone at 180 ticks")
+	k = s.coins.put(p+Vector2(120,0),1)
+	s.pickup_special(p)
+	check(s.coins.grid.point[k].x<p.x+120,"quantum vacuum extends base radius")
+	s.mission.ice.add(s.deck.orbit,Vector2.ZERO,90)
+	s.mission.swarm.add(s.deck.orbit,Vector2.ZERO,90)
+	s.deck.update(s,s.mission,false)
+	check(s.mission.ice.pool.available==24 and s.mission.swarm.pool.available==8 and absf(p.distance_to(s.deck.orbit)-72)<0.01,"orbital shield dual interception")
+	s = Simulation.new(65,0)
+	var unique := true
+	for j: int in 6:
+		s.start_event(ArenaPowers.Event.EGG)
+		s.event_pos = p
+		s.egg_progress = 149
+		s.events()
+		unique = unique and s.deck.salvage==(5+j if j<5 else -1)
+	check(unique and s.deck.collected==992 and s.treasure_ticks>0,"five distinct egg rescues then treasure")
+	for pet: int in [3,9,5,6,8,0,1,2,7,4]:
+		s = Simulation.new(78,0,0,2,kit([],0,1,pet))
+		s.tick = 8400
+		k = s.crystal.put(p+Vector2(170,0))
+		if s.bonus.role>=2:
+			s.mission.swarm.add(p+Vector2(175,0),Vector2.ZERO,90)
+		s.deck.update(s,s.mission,false)
+		unique = unique and s.deck.buddy!=Vector2.ZERO and s.bonus.companion==pet
+		match s.bonus.role:
+			0: unique = unique and s.gems.point[k].x<p.x+170
+			1: unique = unique and s.modules[1]>0
+			2: unique = unique and s.deck.zap==16
+			3: unique = unique and s.deck.pulse==24 and s.gems.point[k]==p and s.mission.swarm.pool.available==8
+	check(unique,"ten companions and four roles")
+
+func live_rpg() -> void:
+	var menu: Node2D = load("res://menu.tscn").instantiate()
+	menu.save = SaveManager.new(fixture_dir)
+	root.add_child(menu)
+	menu.save.data = menu.save.blank()
+	var d: Dictionary = menu.save.data
+	check(menu.available()==0 and not menu.claim(true,2),"no claims below threshold")
+	d.trophies = 1500
+	d.stage_stars.fill(3)
+	d.seasons_seen_mask = 31
+	menu.save.unlock_skins()
+	d.rescued_mask = 1023
+	menu.press(menu.REWARDS.get_center())
+	var ok: bool = menu.available()==10
+	for j: int in range(1,7):
+		menu.press(menu.claim_box(false,j).get_center())
+		ok = ok and menu.prize and menu.sound.last_cue==ArenaPowers.Sound.EGG
+		menu.back()
+	menu.press(menu.OTHER.get_center())
+	for j: int in 4:
+		menu.press(menu.claim_box(true,j).get_center())
+		ok = ok and menu.prize
+		menu.back()
+	check(ok and d.coins==500 and d.gold_chests==3 and d.free_chests==2 and menu.available()==0 and not menu.claim(true,3),"all ten prizes once")
+	check(d.inventory.size()==6 and d.inventory[5].id==8 and d.inventory[5].rarity==3 and d.inventory[4].id==2 and d.inventory[4].rarity==3 and d.inventory[1].id==5 and d.inventory[1].rarity==2 and d.inventory[2].id==11,"65 stars supernova reactor, 35 stars blade, 1000 epic aegis, 1500 legendary heart")
+	menu.back()
+	menu.press(menu.HANGAR.get_center())
+	menu.select_item(4)
+	menu.press(menu.EQUIP.get_center())
+	menu.press(menu.BOOST.get_center())
+	check(d.equipped[0]==4 and d.inventory[4].level==2 and d.coins==388,"equip and upgrade in hangar")
+	menu.press(menu.DREAM.get_center())
+	await process_frame
+	menu.press(menu.tab_box(1).get_center())
+	await process_frame
+	menu.press(Vector2(menu.chest_box(1).get_center().x,495))
+	await process_frame
+	check(menu.reveal==6 and d.gold_chests==2 and d.coins==388 and d.chest_pity==1,"free chest reveal at zero cost")
+	menu.press(menu.OKAY.get_center())
+	menu.press(menu.tab_box(2).get_center())
+	menu.press(menu.training(0).get_center())
+	await process_frame
+	menu.press(menu.tab_box(3).get_center())
+	menu.press(menu.skin_box(1).get_center())
+	await process_frame
+	menu.back()
+	menu.press(menu.BASE.get_center())
+	menu.press(menu.pet_box(4).get_center())
+	menu.press(menu.PET.get_center())
+	await process_frame
+	menu.back()
+	menu.press(menu.FREE.get_center())
+	var a: Node2D = menu.arena
+	a.set_physics_process(false)
+	var s: Simulation = a.sim
+	check(a.rpg.orb.hframes==2 and a.rpg.traps[16].frame==1 and a.rpg.orb.texture.resource_path.ends_with("orb_mine.svg"),"round shield and mine atlas")
+	check(s.bonus.companion==4 and s.bonus.start_mass==21 and s.bonus.skin==1 and a.face.material!=null and s.bonus.gap==0,"loadout reaches live arena")
+	var used := 0
+	for j: int in 2:
+		s.trails[0].mass = Trail.THRESHOLD[2+2*j]
+		a._physics_process(Simulation.DT)
+		var prev := s.tick
+		a._physics_process(Simulation.DT)
+		await process_frame
+		var offered := 0
+		for k: int in s.deck.choices:
+			ok = ok and not (used|offered)&(1<<k)
+			offered |= 1<<k
+		ok = ok and s.tick==prev and s.deck.active and s.deck.tier==3+2*j and a.rpg.titles[j].text.contains(str(s.deck.tier))
+		used |= 1<<s.deck.choices[1]
+		for k: int in 19:
+			a._physics_process(Simulation.DT)
+		a.touch(1,a.rpg.modal.position+Vector2(640,350)*a.rpg.modal.scale,true)
+		ok = ok and s.deck.active and s.deck.guard_ticks==1
+		a._physics_process(Simulation.DT)
+		a.touch(1,a.rpg.modal.position+Vector2(640,350)*a.rpg.modal.scale,true)
+		ok = ok and s.deck.mask==used and not s.deck.active
+		s.trails[0].mass = 15
+		a._physics_process(Simulation.DT)
+		s.trails[0].mass = Trail.THRESHOLD[2+2*j]
+		a._physics_process(Simulation.DT)
+		ok = ok and not s.deck.active
+	check(ok and s.deck.perk_tiers_offered==3,"live level 3/5 guard 21 ticks offers: pause, 3 choices, tap, no repeat")
+	s.crashes = 1
+	menu.result(false)
+	check(menu.music.current==9 and menu.screen==menu.Screen.RESULTS,"free arena loss plays FAIL")
+	var restored := SaveManager.new(fixture_dir)
+	restored.restore()
+	check(restored.data==d and d.active_companion==4 and d.active_skin==1 and d.claimed_star_chests==15 and d.chest_pity==1,"RPG save complete roundtrip")
+	menu.free()
+
+func field5() -> void:
+	var save := SaveManager.new(fixture_dir)
+	var d := save.data
+	d.coins = 500000
+	var ok := true
+	var relic := false
+	var old := {"id":2,"level":3,"rarity":0}
+	d.inventory.append(old)
+	for j: int in 200:
+		var a: int = save.chest(false,99)
+		var b: int = save.chest(true,0)
+		ok = ok and d.inventory[a].id%3!=2
+		if d.inventory[b].rarity==1:
+			ok = ok and d.inventory[b].id%3!=2
+		if d.inventory[b].id%3==2:
+			relic = true
+	check(ok and relic and d.inventory[0]==old,"200+200 chests, relics only epic gold and above, legacy retained")
+	var elite := Simulation.new(4,0,1,4)
+	elite.tick = 20000
+	elite.kills = 99
+	elite.mission.update(elite)
+	check(elite.mission.phase==Mission.Phase.GATHER and elite.mission.armor==Mission.GUARD_ARMOR[1],"time and kills cannot skip the guard energy goal")
+	check(Mission.HUNT_LEVEL==[3,4,4,5,5] and Mission.WAR_LEVEL==[3,4,4,5,5] and Mission.HUNT_KILLS==[9,8,12,10,15] and Mission.GUARD_ARMOR==[4,5,5,6,6] and Trail.THRESHOLD==[0,65,180,360,620,980],"release pacing targets")
+	check(Mission.CONVOY_CARS==[5,6,6,7,8] and Mission.RING_GOALS==[2,2,3,3,4] and Mission.ESCORT_GOALS==[2,2,2,3,3] and Mission.GUARD_NEED==[180,240,310,390,480] and Mission.LIMIT_SECONDS==[150,180,160,180,180,240],"six mode targets")
+	check(Mission.NEED==[260,340,440,560,700] and Mission.ARMOR==[5,6,7,8,9],"longer boss and guardian fights")
+	var s := Simulation.new(1,0,0,5)
+	var m := s.mission
+	m.enter_boss(s)
+	var p := s.trails[0].body[0]
+	m.boss = p+Vector2.RIGHT*721
+	m.mines.relocate(0,m.boss)
+	m.contacts(s)
+	check(m.armor==Mission.ARMOR[0] and not m.mine_cd[0],"distant boss cannot detonate mine beyond 720")
+	m.mines.relocate(0,p+Vector2.RIGHT*921)
+	m.hazards(s)
+	check(m.mines.point[0].distance_to(p)<460,"mine beyond 920 relocates")
+	m.armor = 1
+	m.boss = p+Vector2.RIGHT*400
+	m.mines.relocate(0,m.boss)
+	s.trails[0].grace = 0
+	s.attach(ArenaPowers.Module.SHIELD)
+	m.hurt = true
+	m.update(s)
+	check(m.phase==Mission.Phase.BURST and s.modules[1]==720 and not s.trails[0].hit,"no shield spent in burst tick")
+	var menu: Node2D = load("res://menu.tscn").instantiate()
+	menu.save = SaveManager.new(fixture_dir)
+	root.add_child(menu)
+	menu.save.data = menu.save.blank()
+	d = menu.save.data
+	d.coins = 500
+	check(not menu.affordable() and not menu.dino_alert(),"500 coins alone no badge")
+	d.rescued_mask = 1
+	d.inventory.append(old)
+	check(menu.affordable() and menu.dino_alert(),"free slot and unassigned companion badges")
+	d.equipped[0] = 0
+	d.active_companion = 0
+	check(not menu.affordable() and not menu.dino_alert(),"no extra badges for upgrades")
+	d.inventory.append(old.duplicate())
+	d.inventory.append(old.duplicate())
+	check(menu.affordable(),"fusion badge")
+	menu.press(menu.HANGAR.get_center())
+	var heard: int = menu.sound.played
+	menu.press(Vector2.ZERO)
+	check(menu.sound.played==heard,"empty hangar silent")
+	menu.press(menu.MERGE.get_center())
+	check(menu.sound.last_cue==ArenaPowers.Sound.EGG and d.inventory.size()==1,"fusion celebration sound")
+	menu.press(menu.tab_box(3).get_center())
+	check(menu.sound.last_cue==ArenaPowers.Sound.UI and menu.previews.get_child_count()==32,"skin preview sprites and UI cue")
+	menu.back()
+	d.free_chests = 1
+	check(menu.affordable(),"free chest badge")
+	menu.free()
+
+func creator_tests() -> void:
+	var menu: Node2D = load("res://menu.tscn").instantiate()
+	menu.save = SaveManager.new(fixture_dir)
+	root.add_child(menu)
+	menu.save.data = menu.save.blank()
+	var d: Dictionary = menu.save.data
+	var funded := true
+	for screen: int in [menu.Screen.HOME,menu.Screen.PILOT,menu.Screen.TROPHIES,menu.Screen.STARS,menu.Screen.HANGAR,menu.Screen.BASE,menu.Screen.CREATOR,menu.Screen.MAP,menu.Screen.STAGES]:
+		d.coins = 731+screen
+		menu.show_screen(screen)
+		await process_frame
+		await process_frame
+		var should_show: bool = screen in [menu.Screen.TROPHIES,menu.Screen.STARS,menu.Screen.HANGAR,menu.Screen.MAP,menu.Screen.STAGES]
+		funded = funded and menu.show_wallet()==should_show
+	check(funded,"wallet appears only on map, stages, trophies, stars and hangar")
+	d.coins = 0
+	menu.home()
+	var locked := true
+	for j: int in 12:
+		locked = locked and not menu.claim_medal(j)
+	check(locked and not menu.medal_alert(),"12 locked medals cannot pay")
+	menu.press(menu.CREATOR.get_center())
+	await process_frame
+	check(menu.screen==menu.Screen.CREATOR and menu.updater.calls==0,"creator profile without background HTTP")
+	menu.updater.manifest_url = ""
+	menu.press(menu.UPDATE_BOX.get_center())
+	check(menu.status_open and menu.updater.calls==0 and menu.updater.status.contains("офлайн"),"manual update without server stays offline")
+	menu.back()
+	menu.press(menu.CREDIT_BOX.get_center())
+	check(menu.screen==menu.Screen.ABOUT and not menu.show_wallet(),"creator ОБ ИГРЕ opens About without wallet")
+	menu.press(menu.ABOUT_CREDITS.get_center())
+	check(menu.credits!=null and menu.credits.TEXT[5]=="Сделано вместе" and menu.music.current==7,"About final credits replay")
+	menu.back()
+	check(menu.screen==menu.Screen.CREATOR,"return from credits to creator")
+	d.stats.bosses_defeated = 1
+	d.stage_stars.fill(2)
+	d.stats.head_eats = 10
+	d.stats.eggs_cracked = 5
+	d.stats.crowns = 1
+	d.rescued_mask = 1023
+	for i: int in 4:
+		d.inventory.append({"id":i*3+2,"rarity":3,"level":1})
+		GearCatalog.toggle(d,i)
+	d.stats.fusions = 1
+	d.stats.best_level = 10
+	d.trophies = 450
+	var once: bool = menu.medal_alert()
+	for j: int in 12:
+		menu.press(menu.medal_box(j).get_center())
+		once = once and menu.prize and menu.sound.last_cue==ArenaPowers.Sound.WIN
+		menu.back()
+		once = once and not menu.claim_medal(j)
+	check(once and d.medals_mask==4095 and d.coins==710 and d.gold_chests==2 and d.free_chests==1 and not menu.medal_alert(),"12 medals paid once and WIN")
+	menu.back()
+	menu.press(menu.SETTINGS.get_center())
+	menu.press(menu.settings.toggle(3).get_center())
+	menu.back()
+	menu.press(menu.FREE.get_center())
+	var a: Node2D = menu.arena
+	a.set_physics_process(false)
+	a.back()
+	a.touch(1,a.hud.settings_box.get_center(),true)
+	a.settings.press(a.settings.toggle(2).get_center())
+	check(a.hud.graphics_mode==1 and a.governor.quality==0 and not a.rpg.high and a.dust.modulate.a==0 and a.hat.visible and not a.weather.modulate.a,"pause economy removes dust, wake and snow")
+	a.sim.burst(Simulation.CENTER,150)
+	check(a.sim.sparks.available==96,"economy spark cap 64")
+	a.settings.press(a.settings.toggle(2).get_center())
+	check(a.governor.mode==2 and a.governor.quality==1 and a.sim.spark_limit==160 and a.rpg.high,"pause ultra restores full effects")
+	menu.home()
+	var copy := SaveManager.new(fixture_dir)
+	copy.restore()
+	check(copy.data.medals_mask==4095 and copy.data.settings.graphics_mode==2 and copy.data.settings.season_mode==1 and copy.data.coins==710,"medals, winter and ultra persist")
+	menu.free()
+
+func update_tests() -> void:
+	var up := preload("res://src/update_manager.gd").new()
+	root.add_child(up)
+	up.manifest_url = "http://example.invalid/version.json"
+	up.check_now()
+	check(up.calls==0 and up.request.timeout==4.0 and up.request.max_redirects==4 and up.status.contains("HTTPS"),"updates manual, HTTPS only, 4s, four redirects allowed")
+	check(up.CODE==19 and up.VERSION=="2.4.3" and ProjectSettings.get_setting("application/config/version")=="2.4.3" and up.store_channel=="github","release metadata 2.4.3 / version_code 19, default github channel")
+	var data := {"version":"2.4.3","version_code":19,"apk_url":"https://example.invalid/demo.apk","sha256":"abc".sha256_text(),"notes":"Offline fixture"}
+	check(not up.inspect(JSON.stringify(data).to_utf8_buffer()) and up.status.contains("последняя"),"same build current")
+	data.version_code = 20
+	data.version = "2.4.4"
+	check(up.inspect(JSON.stringify(data).to_utf8_buffer()) and up.status.contains("2.4.4") and up.verify_buffer("abc".to_utf8_buffer()),"new build and valid SHA-256")
+	check(not up.open_download() and up.calls==0 and not up.valid_url("https://a.com:65536/app") and not up.valid_url("https://user@a.com/app"),"safe headless browser guard and HTTPS")
+	var temp := fixture_dir.path_join("update.tmp")
+	var ready := fixture_dir.path_join("update.apk")
+	put_text(ready,"previous")
+	put_text(temp,"bad")
+	check(not up.verify_buffer("bad".to_utf8_buffer()) and not up.commit_file(temp,ready) and FileAccess.get_file_as_string(ready)=="previous" and not FileAccess.file_exists(temp),"bad hash rolls back keeping previous file")
+	put_text(temp,"abc")
+	check(up.commit_file(temp,ready) and FileAccess.get_file_as_string(ready)=="abc","verified file replaces previous")
+	DirAccess.remove_absolute(ready)
+	data.sha256 = "z".repeat(64)
+	check(not up.inspect(JSON.stringify(data).to_utf8_buffer()) and up.apk_url.is_empty(),"non-hex rejected")
+	data.sha256 = "abc".sha256_text()
+	data.apk_url = "http://example.invalid/demo.apk"
+	check(not up.inspect(JSON.stringify(data).to_utf8_buffer()),"plain HTTP APK blocked")
+	up.completed(1,0,PackedStringArray(),PackedByteArray())
+	check(up.calls==0 and up.status==up.OFFLINE,"network failure offline mock, zero requests")
+	up.free()
+
+func performance_modes() -> void:
+	var g := preload("res://src/frame_governor.gd").new()
+	for j: int in 119:
+		g.frame(0.020)
+	check(g.quality==1,"auto starts high and waits full sample")
+	g.frame(0.020)
+	check(g.quality==0,"120 slow frames lower quality")
+	for j: int in 499:
+		g.frame(0.01)
+	check(g.quality==0,"no early upgrade")
+	g.frame(0.01)
+	check(g.quality==1,"five fast seconds restore quality")
+	g.set_mode(2)
+	for j: int in 140:
+		g.frame(0.03)
+	check(g.quality==1,"manual ultra ignores governor")
+	var fx := preload("res://src/season_manager.gd").new()
+	root.add_child(fx)
+	var calendar := true
+	for month: int in range(1,13):
+		calendar = calendar and fx.resolve(0,month)==[1,1,2,2,2,3,3,3,4,4,4,1][month-1]
+	check(calendar and fx.resolve(4,1)==4 and fx.FLAKES.get_size()==Vector2(384,96),"12 calendar months and four season frames")
+	fx.configure(3)
+	var before_y: float = fx.pieces[1].position.y
+	fx.advance(0.1,true)
+	check(fx.pieces[1].position.y<before_y,"summer fireflies rise")
+	var stable := true
+	for mode: int in [1,2,3,4]:
+		fx.configure(mode)
+		fx.advance(0.01,true)
+		var prev := fx.pieces[0].position
+		var bytes := OS.get_static_memory_usage()
+		var count := Performance.get_monitor(Performance.OBJECT_COUNT)
+		for j: int in 1200:
+			fx.advance(0.016,true)
+		var drift := OS.get_static_memory_usage()-bytes
+		var growth := int(Performance.get_monitor(Performance.OBJECT_COUNT)-count)
+		print("SEASON ",mode," samples=1200 net_bytes=",drift," objects=",growth)
+		stable = stable and drift==0 and growth==0 and fx.pieces[0].position!=prev and fx.pieces[0].frame==mode-1
+	check(stable,"four seasons each 1200 updates stable bytes objects")
+	fx.free()
+
+func release_balance() -> void:
+	var mix := true
+	for biome: int in range(-1,5):
+		var sim := Simulation.new(100,0,biome,4)
+		var giants := 0
+		for i: int in range(1,sim.actors):
+			var speed: float = [226.0,202.0,174.0][sim.trails[i].role]
+			var scale := 1.22 if biome<0 else 1.12+biome*0.075
+			mix = mix and is_equal_approx(sim.bot_speed(i),speed*scale*(1.08 if sim.trails[i].enemy_class==Trail.EnemyClass.SCOUT else 1.0))
+			if sim.trails[i].level>=5 and sim.trails[i].level<=6:
+				giants += 1
+		mix = mix and is_equal_approx(sim.bot_turn,5.1 if biome<0 else 4.7+biome*0.22)
+		if biome<0 or biome>=2:
+			mix = mix and giants>=4 and giants<=5
+		if biome>=0:
+			mix = mix and sim.mission.armor==Mission.GUARD_ARMOR[biome]
+	check(mix,"speeds, turn, giants and guardian armor across all biomes and arena")
+	var s := Simulation.new(101,0,0)
+	var pos := s.trails[0].body[0]
+	s.trails[1].body[0] = pos+Vector2(421,0)
+	var dash_ok := not s.hunter_dash(1)
+	s.trails[1].body[0] = pos+Vector2(400,0)
+	s.trails[0].mass = 1000
+	dash_ok = dash_ok and not s.hunter_dash(1)
+	s.trails[0].mass = 15
+	for tick: int in 361:
+		dash_ok = dash_ok and s.hunter_dash(1)==(tick%180<60)
+	check(dash_ok,"hunter proximity and level gates, 60 of 180 ticks")
+	var m := s.mission
+	m.enter_boss(s)
+	m.boss = pos+Vector2(310,0)
+	m.mines.relocate(0,m.boss+Vector2(57,0))
+	m.mines.relocate(1,m.boss+Vector2(240,0))
+	m.contacts(s)
+	var missed := m.armor==m.start_armor
+	m.mines.relocate(0,m.boss+Vector2(55,0))
+	m.contacts(s)
+	check(missed and m.armor==m.start_armor-1 and m.mine_cd[0]==480 and m.stun==42 and m.timer==78 and m.immunity==120,"mine 56 px, 480 reset, guardian hit timers")
+	var clean := Mission.STAGES[1]=="Перехват Конвоя" and Mission.STAGES.size()==6 and Mission.TASK_HINTS.size()==6
+	for file: String in DirAccess.get_files_at("res://src"):
+		if file.ends_with(".gd") and file!="comic_book.gd":
+			var src := FileAccess.get_file_as_string("res://src/"+file)
+			clean = clean and not src.to_lower().contains("элит") and not src.contains("comic_box") and not src.contains('"КОМИКС"')
+	check(clean,"guardian language and no separate comic button")
+
+func release_settings() -> void:
+	var storage := SaveManager.new(fixture_dir)
+	var d := storage.blank()
+	d.settings = {"tap":true,"music_muted":true,"sfx_muted":false,"season_mode":2}
+	storage.decode(d)
+	var opt: Dictionary = storage.data.settings
+	check(opt.music_volume==0 and opt.sfx_volume==0.90 and opt.tap and opt.season_mode==1,"v1.0.0 muted music and winter migration")
+	d.settings = {"music_muted":false,"sfx_muted":true,"season_mode":3}
+	storage.decode(d)
+	opt = storage.data.settings
+	check(opt.music_volume==0.85 and opt.sfx_volume==0 and opt.season_mode==2,"v1.0.0 muted SFX and spring migration")
+	d.settings = {"music_volume":1.5,"sfx_volume":-0.1,"season_mode":4}
+	storage.decode(d)
+	check(storage.data.settings.music_volume==1 and storage.data.settings.sfx_volume==0 and storage.data.settings.season_mode==4,"gain clamp and autumn migration")
+	storage.data = storage.blank()
+	storage.save()
+	var menu: Node2D = load("res://menu.tscn").instantiate()
+	menu.save = storage
+	root.add_child(menu)
+	var steady := true
+	for dest: int in [menu.Screen.MAP,menu.Screen.STAGES,menu.Screen.SEASON_INTRO,menu.Screen.BRIEF,menu.Screen.TASK,menu.Screen.PROLOGUE]:
+		menu.show_screen(dest)
+		await process_frame
+		steady = steady and menu.music.current==MusicRack.Track.START
+	for dest: int in [menu.Screen.HOME,menu.Screen.HANGAR,menu.Screen.BASE,menu.Screen.PILOT,menu.Screen.TROPHIES,menu.Screen.STARS,menu.Screen.CREATOR,menu.Screen.HELP,menu.Screen.SETTINGS,menu.Screen.ABOUT,menu.Screen.ALBUM]:
+		menu.show_screen(dest)
+		await process_frame
+		steady = steady and menu.music.current==MusicRack.Track.HUB
+	check(steady,"START on six adventure screens and HUB theme on eleven menu, base, hangar and about screens")
+	menu.home()
+	menu.press(menu.SETTINGS.get_center())
+	var panel = menu.settings
+	check(menu.screen==menu.Screen.SETTINGS and panel.visible and panel.GEAR_ICON.get_width()==96,"home gear opens shared settings")
+	var buses := true
+	for i: int in 2:
+		var bus := AudioServer.get_bus_index(&"Music" if i==0 else &"SFX")
+		var point: Vector2 = panel.slider(i).get_center()
+		panel.press(point,3)
+		panel.drag(4,point+Vector2(200,0))
+		buses = buses and is_equal_approx(panel.opt[panel.KEYS[i]],0.5)
+		panel.drag(3,point-Vector2(230,0))
+		buses = buses and AudioServer.is_bus_mute(bus)
+		panel.drag(3,point+Vector2(230,0))
+		panel.release(3)
+		panel.press(panel.step_box(i,false).get_center())
+		buses = buses and is_equal_approx(panel.opt[panel.KEYS[i]],0.95)
+		panel.press(panel.step_box(i,true).get_center())
+		buses = buses and not AudioServer.is_bus_mute(bus) and is_equal_approx(AudioServer.get_bus_volume_db(bus),-8.0 if i==0 else -7.0)
+		panel.press(point)
+		panel.release(0)
+		buses = buses and is_equal_approx(AudioServer.get_bus_volume_db(bus),linear_to_db(0.5)-(8.0 if i==0 else 7.0))
+	check(buses,"slider capture, drag clamp, mute, five percent steps and both bus gains")
+	var seasons := true
+	for i: int in range(1,5):
+		panel.press(panel.toggle(3).get_center())
+		seasons = seasons and menu.weather.season==i
+	var saved := SaveManager.new(fixture_dir)
+	saved.restore()
+	check(seasons and saved.data.settings.season_mode==4 and saved.data.settings.music_volume==0.5 and saved.data.settings.sfx_volume==0.5,"season immediate and both sliders stored while open")
+	menu.back()
+	var sound: SoundRack = menu.sound
+	sound.hit()
+	var buzz := sound.last_ms==75
+	for event: int in [ArenaPowers.Sound.MODULE,ArenaPowers.Sound.SHIELD,ArenaPowers.Sound.EGG,ArenaPowers.Sound.MEGA]:
+		sound.cue(event)
+		buzz = buzz and sound.last_amp==1 and sound.last_ms==(130 if event==ArenaPowers.Sound.MEGA else 80)
+	var count := sound.vibration_events
+	sound.vibration = false
+	sound.hit()
+	check(buzz and count==sound.vibration_events,"hit 75, modules 80, mega 130, full amplitude, off suppresses pulses")
+	menu.free()
+
+func release110(arena: Node2D) -> void:
+	var sim := Simulation.new(110,0,1,0)
+	sim.actors = 2
+	var a := sim.trails[0]
+	var b := sim.trails[1]
+	var p := Simulation.CENTER
+	a.mass = Trail.THRESHOLD[2]
+	a.grace = 0
+	b.reset(p+Vector2.RIGHT*200,0,16)
+	b.mass = 40
+	b.grace = 0
+	sim.hulls.clear()
+	sim.hulls.insert(Trail.CAP+9,p)
+	var money := sim.coins.count
+	sim.resolve()
+	check(sim.tail_cuts==1 and b.count==9 and b.mass==22 and b.tail_grace==0.7 and sim.mission.lives==4 and not sim.kills and sim.mega_charge==8 and sim.crystal.count==7 and sim.coins.count>money and sim.impact and sim.sound_mask&(1<<ArenaPowers.Sound.CUT) and sim.hitstop_req==3 and sim.overdrive==2,"cut shorter opponent, proportional mass, drops and grace")
+	sim.hulls.clear()
+	sim.hulls.insert(Trail.CAP+4,p)
+	sim.resolve()
+	check(sim.tail_cuts==1,"tail cooldown prevents repeated cuts")
+	b.tail_grace = 0
+	sim.resolve()
+	check(sim.kills==1 and sim.tail_cuts==2,"short cut scores both kill and cut")
+	var valid := true
+	for seg: int in [9,5,3,7]:
+		sim = Simulation.new(124,0,0,0)
+		sim.actors = 2
+		a = sim.trails[0]
+		b = sim.trails[1]
+		a.grace = 0
+		b.grace = 0
+		b.mass = Trail.THRESHOLD[4]
+		b.body[0] = a.body[seg]
+		sim.hulls.clear()
+		sim.hulls.insert(seg,b.body[0])
+		if seg==7: sim.modules[ArenaPowers.Module.SHIELD] = 50
+		sim.resolve()
+		if seg==9:
+			valid = valid and a.count==9 and sim.tail_vibe and a.tail_grace==1 and sim.mission.lives==4 and sim.crystal.count>=6
+		elif seg==7:
+			valid = valid and not sim.modules[1] and sim.mission.lives==4 and a.count==15 and a.grace>0
+		else:
+			valid = valid and sim.mission.lives==3 and sim.last_cause=="Столкновение со змеёй"
+	check(valid,"predator tail loss, neck, shield, no spurious kills")
+	sim = Simulation.new(111,0,2,0)
+	sim.actors = 2
+	a = sim.trails[0]
+	b = sim.trails[1]
+	a.mass = Trail.THRESHOLD[3]
+	b.reset(p,0,12)
+	b.grace = 0
+	for j: int in 19: a.body[j] = p+Vector2.from_angle(PI*j/12)*110
+	a.count = 13
+	sim.hulls.clear()
+	sim.resolve()
+	arena.effects.paint(sim,1)
+	check(b.trapped and not b.hit and arena.effects.captures[0].modulate.a>0,"180 degree hold and capture halo")
+	a.count = 19
+	money = sim.coins.count
+	sim.resolve()
+	check(sim.encircles==1 and sim.kills==1 and sim.crystal.count==24 and sim.coins.count==money+12 and sim.mega_charge==31 and sim.ring_ticks and sim.sound_mask&(1<<ArenaPowers.Sound.RING),"270 degrees, double loot and capture reward plus kill")
+	sim = Simulation.new(4,0)
+	a = sim.trails[0]
+	a.mass = Trail.THRESHOLD[2]
+	for j: int in 3:
+		sim.trails[j+1].enemy_class = Trail.EnemyClass.NORMAL
+		sim.trails[j+1].mass = Trail.THRESHOLD[j+1]
+		sim.trails[j+1].body[0] = p
+	arena.effects.paint(sim,1)
+	arena.hud.refresh(sim)
+	var dots: Array = arena.effects.dots
+	check(not arena.effects.tags[-1].visible and dots[0].modulate==Color("35e67a") and dots[1].modulate==Color("ffe98a") and dots[2].modulate==Color("ff465a") and arena.hud.level_value.value==3,"HUD level and three strength discs")
+	var deck := PerkDeck.new()
+	check(not deck.offer(2,sim.rng) and deck.offer(3,sim.rng) and deck.tier==3,"first perk at 3")
+	deck.active = false
+	check(not deck.offer(4,sim.rng) and deck.offer(5,sim.rng) and deck.tier==5,"second perk at 5")
+	for i: int in 5:
+		sim = Simulation.new(14,0,i,0)
+		var m := sim.mission
+		var point := m.zones.point[0]
+		a = sim.trails[0]
+		b = sim.trails[1]
+		a.body[0] = point
+		b.body[0] = point+Vector2.RIGHT*100
+		b.mass = Trail.THRESHOLD[3]
+		a.grace = 0
+		sim.tick = 282 if i==4 else 100
+		var gem := sim.crystal.put(point+Vector2.RIGHT*144)
+		m.terrain(sim)
+		match i:
+			0: valid = valid and sim.gems.point[gem].distance_to(point)<144
+			1: valid = valid and b.burn>0 and b.level==3 and m.hurt
+			2: valid = valid and m.steering==0.88
+			3: valid = valid and b.body[0].distance_to(point)>100 and m.turbo==150
+			4:
+				m.update(sim)
+				sim.resolve()
+				valid = valid and sim.last_cause=="Перегрев реактора"
+		m.hurt = false
+		a.mass = Trail.THRESHOLD[m.goal_level-1]
+		sim.kills = 20 if i in [1,3] else 0
+		m.update(sim)
+		valid = valid and m.phase==Mission.Phase.GATHER
+		sim.kills = Mission.HUNT_KILLS[i]
+		sim.tail_cuts = 10
+		sim.encircles = 8
+		m.update(sim)
+		valid = valid and m.phase==Mission.Phase.WON and Mission.new(i,1).convoy_total==Mission.CONVOY_CARS[i] and Mission.new(i,5).start_armor==Mission.ARMOR[i]
+	check(valid,"five zone effects, stage-specific hunts and egg thresholds")
+	sim.goals.job = 10
+	var cuts := sim.goals.value(sim)
+	sim.goals.job = 11
+	check(cuts==10 and sim.goals.value(sim)==8 and RunGoals.TARGET.slice(10)==[3,1],"arena tail and ring contracts")
+	check(preload("res://assets/arena/ranks.svg").get_size()==Vector2(672,96) and preload("res://assets/arena/zones.svg").get_size()==Vector2(640,128),"rank and biome atlases")
+	var slower := Simulation.new(7,0)
+	slower.actors = 2
+	b = slower.trails[1]
+	b.trapped = true
+	var origin := b.body[0]
+	slower.step(Vector2.RIGHT,false)
+	check(absf(origin.distance_to(b.body[0])-slower.bot_speed(1)*Simulation.DT*0.45)<0.01,"capture slows movement to 45%")
+	var clean := true
+	for filename: String in ["gear_catalog","workshop","screen","meta_screen"]:
+		var source := FileAccess.get_file_as_string("res://src/"+filename+".gd")
+		var lines := source.split("\n")
+		for row: String in lines:
+			var parts := row.split('"')
+			for j: int in range(1,parts.size(),2):
+				clean = clean and not parts[j].to_lower().contains("px")
+	check(clean,"player-facing workshop, catalog, base and guide use game units")
+	var save := SaveManager.new(fixture_dir)
+	var d := save.blank()
+	var equipment_ok := true
+	for id: int in 12:
+		for rarity: int in 4:
+			for lv: int in range(1,6):
+				var item := {"id":id,"level":lv,"rarity":rarity}
+				d.inventory = [item]
+				d.equipped.fill(-1)
+				d.equipped[floori(id/3.0)] = 0
+				var profile := PROFILE.new(d)
+				var v := GearCatalog.stat(id,rarity,lv)
+				var actual: float = [profile.jaws,1-profile.cold,profile.reach,profile.guard,profile.period,profile.wave,profile.dash-1,profile.turn-1,profile.mine_radius,profile.points-1,profile.magnet,profile.charge-1][id]
+				var desc := GearCatalog.detail(item)
+				equipment_ok = equipment_ok and is_equal_approx(v,actual) and not desc.contains("px") and desc.contains("→")==(lv<5)
+	d.inventory.append({"id":11,"level":1,"rarity":2})
+	check(equipment_ok and GearCatalog.compare_item(d,1).ends_with("▼"),"240 real gear stats, next upgrades and comparison")
+	d = save.blank()
+	for j: int in 7:
+		d.trophies = RunGoals.CUPS[j]
+		var profile := PROFILE.new(d)
+		valid = valid and is_equal_approx(profile.dash,1+0.01*[0,4,4,6,8,10,12][j]) and is_equal_approx(profile.magnet,0.36*[0,0,0,8,12,16,20][j]) and is_equal_approx(profile.charge,1+0.01*[0,0,6,8,10,14,18][j]) and is_equal_approx(profile.guard,0.1*[0,0,0,0,0,3,5][j])
+	check(valid,"all seven permanent rank bonuses")
+	d.coins = 4321
+	d.xp = 1500
+	d.pilot_level = 11
+	d.pilot_paid = 11
+	d.medals_mask = 71
+	d.unlocked_skins = 255
+	d.rescued_mask = 1023
+	d.inventory = [{"id":1,"rarity":2,"level":3}]
+	d.equipped[0] = 0
+	d.stage_stars.fill(3)
+	save.decode(d)
+	save.decode(save.data)
+	save.award_xp(500)
+	check(save.data.pilot_level==11 and not save.data.gold_chests and save.data.coins==4321 and save.data.medals_mask==71 and save.data.trophies==1500 and save.data.rescued_mask==1023 and save.data.unlocked_skins==255 and save.data.inventory==d.inventory and save.data.equipped==d.equipped and save.stars()==90,"v1.0.2 wallet, paid levels, trophies, stars, skins, dinos, medals and equipment")
+	arena.hud.refresh(arena.sim)
+
+func field102(arena: Node2D) -> void:
+	var safe := true
+	var smooth := true
+	var s := Simulation.new(55,0)
+	var hero := s.trails[0]
+	for level: int in range(2,7):
+		for n: int in 10:
+			s.edge = 32.0 if n<5 else 637.0
+			s.hulls.clear()
+			s.hulls.insert(Trail.CAP,Simulation.CENTER)
+			s.tick = 100
+			hero.mass = Trail.THRESHOLD[level-1]
+			s.spawn(0)
+			safe = safe and hero.level==level-1
+			for fresh: bool in [false,true]:
+				if fresh:
+					s.tick = 0
+					s.bonus.start_mass = Trail.THRESHOLD[level-1]
+					s.spawn(0)
+					safe = safe and hero.level==level
+				var head := hero.body[0]
+				var margin := s.edge+1000
+				safe = safe and head.x>=margin and head.y>=margin and head.x<=s.WORLD-margin and head.y<=s.WORLD-margin
+				safe = safe and head.direction_to(s.CENTER).dot(Vector2.from_angle(hero.angle))>0.999
+				var low := s.edge+48
+				var high := s.WORLD-low
+				for point: Vector2 in hero.path:
+					safe = safe and point.x>low and point.y>low and point.x<high and point.y<high
+				for step: int in 5:
+					for j: int in hero.count:
+						var link := hero.body[j]
+						safe = safe and link.x>low and link.y>low and link.x<high and link.y<high
+						if j:
+							smooth = smooth and absf(link.distance_to(hero.body[j-1])-hero.gap)<1
+					hero.advance(hero.angle,5)
+	check(safe,"respawn levels 2-6, blocked center, storm, full path and body in bounds")
+	check(smooth,"respawn preserves link spacing on first five frames")
+	var reasons := ["Удар о стену","Столкновение со змеёй","Ожог от гейзера","Ожог от лавы","Ледяной залп","Атака дрона","Удар Стража / Босса"]
+	var causes := true
+	var captions := true
+	for k: int in reasons.size():
+		var a := Simulation.new(92,0,1 if k==2 else 4,5)
+		var m := a.mission
+		var p := a.trails[0].body[0]
+		a.trails[0].grace = 0
+		a.hulls.clear()
+		causes = causes and a.last_cause.is_empty()
+		if k>2:
+			m.enter_boss(a)
+		match k:
+			0: a.trails[0].body[0] = Vector2(1,1)
+			1: a.hulls.insert(Trail.CAP+6,p)
+			2:
+				a.tick = 100
+				a.trails[0].body[0] = m.zones.point[0]
+				m.terrain(a)
+			3: m.lava.add(p,Vector2.ZERO,60)
+			4:
+				m.slow = 100
+				m.ice.add(p-Vector2(60,0),Vector2(120,0),80)
+			5:
+				a.hulls.insert(0,p)
+				m.swarm.add(p,Vector2.RIGHT,60)
+			6: m.boss = p
+		m.update(a)
+		a.resolve()
+		if a.last_cause!=reasons[k]:
+			print("Unexpected cause ",k," ",a.last_cause)
+		causes = causes and a.last_cause==reasons[k] and m.lives==3 and a.loss_ticks==96
+		arena.hud.refresh(a)
+		for j: int in reasons.size():
+			var label: Label = arena.hud.cause_labels[j]
+			captions = captions and label.text==reasons[j] and (label.modulate.a>0)==(j==k)
+		if k==0:
+			for i: int in 95:
+				a.step(Vector2.RIGHT,false)
+			captions = captions and a.loss_ticks==1
+			a.step(Vector2.RIGHT,false)
+			arena.hud.refresh(a)
+			captions = captions and a.loss_ticks==0 and not arena.hud.hit_banner.modulate.a and a.last_cause==reasons[k]
+	arena.hud.refresh(arena.sim)
+	check(causes,"seven collision sources, life loss and last cause")
+	check(captions,"HUD selects one prebuilt caption for 96 ticks, cause retained")
+
+func phase1_fixes(arena: Node2D) -> void:
+	var re := RegEx.new()
+	re.compile("\\d+\\.(\\d{3,})")
+	var round_ok := true
+	for rarity: int in 4:
+		for lv: int in range(1,6):
+			var item := {"id":3,"rarity":rarity,"level":lv}
+			for text: String in [GearCatalog.value_text(item),GearCatalog.detail(item)]:
+				round_ok = round_ok and re.search(text)==null
+	check(round_ok,"Carbon scales values rounded to two decimals")
+	check(preload("res://src/menu.gd").TROPHY_LINE==Vector2(109,240) and preload("res://src/menu.gd").TOP[0].position.x+66==109,"trophy line moved right of the rank insignia")
+	var safe := Rect2(10,12,1260,700)
+	arena.hud.layout(safe)
+	arena.battle.layout(safe,arena.pilot.mega,arena.hud.radar,true)
+	check(arena.hud.HUD_CORNER==Vector2(16,30) and arena.hud.level_value.position.y-safe.position.y==62 and arena.hud.growth.position.y-safe.position.y==87 and arena.hud.score.position.y-safe.position.y==70 and arena.battle.coins.position.y-safe.position.y==70,"top-left HUD lowered by 14 units")
+	arena.layout()
+	var view: Node2D = preload("res://src/rpg_view.gd").new()
+	var layer := CanvasLayer.new()
+	root.add_child(layer)
+	layer.add_child(view)
+	view.setup(layer,legendary())
+	var s := Simulation.new(5,0,-1,2,legendary())
+	s.trails[0].count = 6
+	view.paint(s)
+	var wake_ok: bool = view.wake[8].position==s.trails[0].body[0] and view.wake[3].position==s.trails[0].body[2] and view.wake[0].position==s.trails[0].body[5]
+	check(wake_ok and view.gear[0].modulate.a==1 and view.gear[2].modulate.a==1 and view.gear[1].modulate.a==0 and view.gear[3].modulate.a==0,"safe wake index with 6 links and clean head gear")
+	layer.free()
+
+func migration_tests() -> void:
+	check(SaveManager.MASKS.claimed_star_chests==15 and SaveManager.TEASERS.size()==4 and SaveManager.MILESTONES==[10,20,35,65],"four star chest milestones and mask")
+	var old := [3,2,1,0,3,0,1,1,1,0,0,2,3,3,3]
+	var raw := {"schema":2,"stage_stars":old.duplicate(),"unlocked_stage":14,"settings":{},"stats":{}}
+	var save := SaveManager.new()
+	check(save.valid(raw),"v1.1.0 15-stage save accepted")
+	save.decode(raw)
+	var expect := [3,0,0,2,0,1,0,0,0,3,0,0,1,0,0,1,0,1,0,0,0,0,0,2,3,0,0,3,0,3]
+	var mapped := true
+	for j: int in 30:
+		mapped = mapped and save.data.stage_stars[j]==expect[j]
+	var old_sum := 0
+	for v: int in old:
+		old_sum += v
+	check(mapped and save.data.stage_stars.size()==30 and save.stars()==old_sum and save.data.unlocked_stage==29 and not save.data.prologue_seen,"15 to 30 stage migration keeps all stars and opens everything after final boss")
+	raw = {"schema":2,"stage_stars":[3,2,1,0,0,0,0,0,0,0,0,0,0,0,0],"unlocked_stage":2,"settings":{},"stats":{}}
+	save.decode(raw)
+	check(save.open(6) and save.data.unlocked_stage==6 and save.data.stage_stars[0]==3 and save.data.stage_stars[3]==2 and save.data.stage_stars[5]==1,"second biome stays open after completed first biome")
+	raw = {"schema":2,"stage_stars":[0,0,0,3,1,0,0,0,0,0,0,0,0,0,0],"unlocked_stage":4,"settings":{},"stats":{},"prologue_seen":true}
+	save.decode(raw)
+	check(save.open(9) and not save.open(10) and save.data.stage_stars[6]==3 and save.data.stage_stars[9]==1 and save.data.prologue_seen,"mid-biome unlock maps to six-stage grid and keeps prologue flag")
+	var folder := fixture_dir.path_join("migrate")
+	DirAccess.make_dir_recursive_absolute(folder)
+	var stored := SaveManager.new(folder)
+	put_text(stored.path,JSON.stringify({"schema":2,"stage_stars":old.duplicate(),"unlocked_stage":14,"settings":{},"stats":{}}))
+	stored.restore()
+	check(stored.valid(stored.read(stored.path)) and stored.read(stored.path).stage_stars.size()==30 and stored.data.unlocked_stage==29 and stored.data.prologue_seen==false,"migrated 30-stage save is rewritten on disk")
+	var stars30 := []
+	for i: int in 30:
+		stars30.append(i%4)
+	var raw20 := {"schema":2,"coins":321,"xp":450,"pilot_level":3,"pilot_paid":3,"trophies":12,"unlocked_stage":17,"stage_stars":stars30.duplicate(),"prologue_seen":true,"claimed_star_chests":3,"claimed_trophy_rewards":5,"rescued_mask":31,"active_companion":2,"talents":[1,2,3,4,5,0],"inventory":[],"equipped":[-1,-1,-1,-1],"chest_pity":2,"unlocked_skins":3,"active_skin":1,"medals_mask":7,"settings":{"music_volume":0.5,"sfx_volume":0.6,"graphics_mode":1,"season_mode":2,"tap":true,"music_muted":false,"sfx_muted":false,"vibration":false,"debug_hud":true},"stats":{"crowns":1,"fusions":2,"peak_cups":12,"fully_equipped":0,"kills":33,"head_eats":4,"bosses_defeated":3,"eggs_cracked":6,"contracts_done":5,"best_level":5,"best_score":777,"runs":9}}
+	var before_stars := 0
+	for v: int in stars30:
+		before_stars += v
+	save.decode(raw20)
+	var keep: bool = save.valid(raw20) and save.stars()==before_stars and save.data.coins==321 and save.data.xp==450 and save.data.pilot_level==3 and save.data.trophies==12 and save.data.unlocked_stage==17 and save.data.active_companion==2 and save.data.rescued_mask==31 and save.data.medals_mask==7 and save.data.settings.debug_hud and not save.data.settings.vibration and save.data.stats.kills==33 and save.data.stats.best_score==777 and not save.data.titan_mode and save.data.titan_stars.size()==30 and save.titan_star_total()==0 and save.data.base_tasks_mask==0 and save.data.seasons_seen_mask==31 and save.data.prologue_seen and save.data.tutorial_done and save.data.welcome_gift_done
+	var same := true
+	for j: int in 30:
+		same = same and save.data.stage_stars[j]==stars30[j]
+	check(keep and same,"v2.0.0 save keeps all progress, gains v2.1.0 defaults and marks cleared seasons seen")
+	var folder20 := fixture_dir.path_join("migrate20")
+	DirAccess.make_dir_recursive_absolute(folder20)
+	var stored20 := SaveManager.new(folder20)
+	put_text(stored20.path,JSON.stringify(raw20))
+	stored20.restore()
+	var reread := stored20.read(stored20.path)
+	check(stored20.valid(reread) and reread.has("titan_stars") and reread.has("titan_mode") and reread.has("base_tasks_mask") and reread.has("seasons_seen_mask") and reread.has("tutorial_done") and reread.has("welcome_gift_done") and stored20.data.coins==321 and stored20.stars()==before_stars and stored20.data.tutorial_done and stored20.data.welcome_gift_done,"v2.0.0 save is rewritten on disk with v2.3.0 tutorial and gift flags")
+	raw = {"schema":2,"stage_stars":old.duplicate(),"unlocked_stage":14,"settings":{},"stats":{},"coins":77,"xp":430,"pilot_paid":3,"trophies":9,"rescued_mask":5,"base_tasks_mask":3,"seasons_seen_mask":5}
+	save.decode(raw)
+	check(save.data.coins==77 and save.data.xp==430 and save.data.trophies==9 and save.data.rescued_mask==5 and save.data.base_tasks_mask==3 and save.data.seasons_seen_mask==31 and save.data.titan_stars.size()==30 and save.stars()==old_sum and save.data.unlocked_stage==29 and save.data.tutorial_done and save.data.welcome_gift_done,"v1.1.0 to v2.3.0 keeps stars, coins and new masks and marks tutorial and gift done")
+	var raw221: Dictionary = save.blank()
+	raw221.erase("tutorial_done")
+	raw221.erase("welcome_gift_done")
+	raw221.prologue_seen = true
+	save.decode(raw221)
+	check(not save.data.tutorial_done and not save.data.welcome_gift_done and int(save.data.free_chests)==0,"v2.2.1 clean profile keeps tutorial and gift pending with no free key")
+	raw221.stage_stars[0] = 3
+	raw221.stats.runs = 2
+	save.decode(raw221)
+	check(save.data.tutorial_done and save.data.welcome_gift_done and int(save.data.free_chests)==0,"v2.2.1 progressed profile gets tutorial and gift flags without a repeated key")
+	raw221.inventory = [{"id":0,"rarity":0,"level":1}]
+	raw221.stage_stars[0] = 0
+	raw221.stats.runs = 0
+	save.decode(raw221)
+	check(not save.data.tutorial_done and save.data.welcome_gift_done,"v2.2.1 profile with an owned item marks the welcome gift done")
+	clear_dir(folder20)
+	for file: String in ["save_v2.json","save_v2.json.bak"]:
+		var path := folder.path_join(file)
+		if FileAccess.file_exists(path):
+			DirAccess.remove_absolute(path)
+	DirAccess.remove_absolute(folder)
+
+func phase1_ui() -> void:
+	var folder := fixture_dir.path_join("phase1")
+	DirAccess.make_dir_recursive_absolute(folder)
+	var menu: Node2D = load("res://menu.tscn").instantiate()
+	menu.save = SaveManager.new(folder)
+	root.add_child(menu)
+	await process_frame
+	check(menu.screen==menu.Screen.PROLOGUE,"clean startup opens the prologue automatically")
+	menu.press(menu.PROLOGUE_SKIP.get_center())
+	await process_frame
+	check(menu.screen==menu.Screen.HOME,"skipping the first prologue opens Home")
+	menu.save.data = menu.save.blank()
+	menu.press(menu.CAMPAIGN.get_center())
+	check(menu.screen==menu.Screen.PROLOGUE and not menu.save.data.prologue_seen,"prologue shows on first campaign entry")
+	menu.advance()
+	menu.advance()
+	menu.advance()
+	check(menu.card==3 and menu.scene_path.ends_with("scene_10_prologue_alarm.webp") and menu.alarm_flash==0.0,"prologue frame 4 uses Ekaterina's alarm scene without alarm()")
+	menu.advance()
+	check(menu.card==4 and menu.scene_path.ends_with("scene_03_prologue_invasion.webp") and menu.alarm_flash>0 and menu.comic_shift>0 and menu.sound.last_cue==ArenaPowers.Sound.SIREN,"prologue Leonid frame 5 switches to invasion, alarm, slide and siren")
+	menu.advance()
+	menu.advance()
+	await process_frame
+	check(menu.screen==menu.Screen.HOME and menu.save.data.prologue_seen,"first prologue finish saves seen and opens Home")
+	menu.press(menu.CAMPAIGN.get_center())
+	check(menu.screen==menu.Screen.MAP,"campaign opens map after prologue")
+	menu.press(menu.PROLOGUE_BOX.get_center())
+	check(menu.screen==menu.Screen.PROLOGUE and menu.card==0,"prologue replay from map")
+	menu.press(menu.PROLOGUE_SKIP.get_center())
+	check(menu.screen==menu.Screen.MAP,"prologue replay skip returns map")
+	var grid_ok: bool = menu.slot(0).position==Vector2(48,176) and menu.slot(2).position==Vector2(848,176) and menu.slot(3).position==Vector2(48,380) and menu.slot(5).position==Vector2(848,380) and menu.slot(0).size==Vector2(380,190) and menu.slot(0).end.y<menu.slot(3).position.y
+	check(grid_ok and menu.stage_title(0,1)=="Перехват Конвоя" and menu.stage_title(4,5)=="Босс сектора" and menu.goal_text(0,1).contains(str(Mission.CONVOY_CARS[0])),"2x3 stage grid with six mode cards")
+	menu.brief(0,0)
+	menu.press(menu.SKIP.get_center())
+	check(menu.screen==menu.Screen.TASK and menu.back_box()==menu.BACK and menu.NEXT==Rect2(606,580,616,76) and TASK_HINTS_OK(),"task card before battle and footer alignment")
+	menu.press(menu.NEXT.get_center())
+	await process_frame
+	await physics_frame
+	var arena: Node2D = menu.arena
+	check(arena!=null,"task card launches battle")
+	arena.set_physics_process(false)
+	var mv: MissionView = arena.mission_view
+	arena.sim.kills = 3
+	arena._process(0.01)
+	var live: bool = mv.task_goal_values[0].value==3 and mv.task_hit.size==Vector2(292,190)
+	arena.touch(2,mv.task_hit.get_center(),true)
+	check(live and arena.task_open and arena.hud.paused and mv.task_card.visible and mv.task_goal_values[0].value==3,"in-battle task panel tap pauses and shows live task card")
+	arena.touch(2,mv.task_button_rect().get_center(),true)
+	check(not arena.task_open and not arena.hud.paused and not mv.task_card.visible,"task card LETIM button resumes battle")
+	menu.home()
+	var cues_ok: bool = SoundRack.CUES.size()==24
+	for stream: AudioStream in SoundRack.CUES:
+		cues_ok = cues_ok and stream!=null and stream.get_length()>0.05
+	check(cues_ok and ArenaPowers.Sound.CUT==12 and ArenaPowers.Sound.RING==13 and ArenaPowers.Sound.GLITCH==14 and ArenaPowers.Sound.OVERDRIVE==15 and ArenaPowers.Sound.LASER==16 and ArenaPowers.Sound.SHATTER==17 and ArenaPowers.Sound.FANFARE==18 and ArenaPowers.Sound.STAR_POP==19 and ArenaPowers.Sound.FIREWORK==20 and ArenaPowers.Sound.LEVEL_UP==21 and ArenaPowers.Sound.CHEST_OPEN==22 and ArenaPowers.Sound.BOSS_WARN==23,"24 SFX loaded and new cues mapped")
+	check(preload("res://assets/arena/v2_props.svg").get_size()==Vector2(384,96) and svg_check(),"v2 props atlas and SVG bounds")
+	menu.free()
+	for file: String in ["save_v2.json","save_v2.json.bak"]:
+		var path := folder.path_join(file)
+		if FileAccess.file_exists(path):
+			DirAccess.remove_absolute(path)
+	DirAccess.remove_absolute(folder)
+
+func TASK_HINTS_OK() -> bool:
+	return Mission.TASK_HINTS.size()==6 and Mission.STAGES.size()==6 and not Mission.TASK_HINTS[0].is_empty()
+
+func phase2() -> void:
+	var p := Simulation.CENTER
+	var s := Simulation.new(81,0)
+	s.actors = 2
+	var hero := s.trails[0]
+	var bot := s.trails[1]
+	hero.mass = Trail.THRESHOLD[5]
+	bot.reset(p,0,12)
+	bot.grace = 0
+	hero.body[0] = p+Vector2.RIGHT*700
+	for i: int in 54:
+		hero.body[i+1] = p+Vector2.from_angle(deg_to_rad(5.0*i))*lerpf(450,620,i/53.0)
+	hero.count = 44
+	s.capture(bot)
+	check(hero.level==6 and bot.trapped and not bot.hit and bot.trap_ratio>0.67 and bot.trap_ratio<0.70,"wide arc after distant head, partial net")
+	hero.count = 55
+	s.hulls.clear()
+	s.resolve()
+	check(s.encircles==1 and s.kills==1 and s.crystal.count==24 and s.hitstop_req==3 and s.sound_mask&(1<<ArenaPowers.Sound.RING),"265 degree ring double drop and stop")
+	s = Simulation.new(83,0)
+	s.actors = 1
+	hero = s.trails[0]
+	for i: int in 6:
+		s.trigger_drive()
+	s.charge(20)
+	check(s.overdrive==5 and s.mega_charge==30 and s.overdrive_ticks==300 and s.sound_mask&(1<<ArenaPowers.Sound.OVERDRIVE),"drive cap and charge")
+	for i: int in 2:
+		s.crystal.put(hero.body[0])
+		s.collect(0)
+	check(s.score==3,"drive carries fractional points")
+	var origin := hero.body[0]
+	s.step(Vector2.RIGHT,false)
+	check(absf(origin.distance_to(hero.body[0])-236*1.1/60)<0.001,"drive speed")
+	for i: int in 299:
+		s.step(Vector2.from_angle(i*0.05),false)
+	check(s.overdrive==1 and s.overdrive_ticks==0,"drive expires in 300 ticks")
+	var a: Node2D = load("res://arena.tscn").instantiate()
+	a.sector = 4
+	a.stage = 1
+	root.add_child(a)
+	s = a.sim
+	var m := s.mission
+	hero = s.trails[0]
+	hero.body[0] = m.boss_trail.body[6]
+	a._physics_process(Simulation.DT)
+	a._process(Simulation.DT)
+	check(a.hitstop==3 and a.camera.zoom.x>a.zoom_level and m.convoy_left==Mission.CONVOY_CARS[4]-1 and not m.convoy_alive[0] and a.mission_view.cars[1].modulate.a==1,"convoy impact and zoom")
+	var t := s.tick
+	for i: int in 3:
+		a._physics_process(Simulation.DT)
+	check(s.tick==t and not a.hitstop and a.camera.offset.length()>0,"three frozen ticks")
+	a._physics_process(Simulation.DT)
+	check(s.tick==t+1 and a.zoom_punch<0.045,"resume and decay")
+	for c: int in range(1,m.convoy_total):
+		for j: int in 20:
+			hero.body[0] = m.boss_trail.body[6+c*4]
+			m.update(s)
+			if not m.convoy_alive[c]:
+				break
+	check(m.phase==Mission.Phase.WON and not m.convoy_left and s.battle_money==m.convoy_total*4,"eight wagons destroyed")
+	a.free()
+	s = Simulation.new(5,0,0,1)
+	m = s.mission
+	s.trails[0].grace = 0
+	s.trails[0].body[0] = m.boss
+	m.update(s)
+	check(s.trails[0].hit and m.hurt_cause==ArenaPowers.Cause.BOSS,"armored convoy head")
+	s.resolve()
+	check(m.lives==3,"convoy collision costs one life")
+	s.trails[0].body[0] = p
+	m.hurt = false
+	for i: int in Mission.LIMIT_SECONDS[1]*60-1:
+		m.update(s)
+	check(m.phase==Mission.Phase.LOST and s.last_cause=="Конвой ушёл в портал","180 second timeout")
+	s = Simulation.new(9,0,0,4)
+	m = s.mission
+	s.trails[0].mass = Trail.THRESHOLD[2]
+	s.score = Mission.GUARD_NEED[0]
+	m.update(s)
+	check(m.phase==Mission.Phase.SIREN,"guard threshold")
+	for i: int in 479:
+		m.update(s)
+	check(m.phase==Mission.Phase.FIGHT and not s.intrusion_done,"guard waits 359 ticks")
+	m.update(s)
+	check(s.courier_ticks==720 and s.glitch_ticks==42 and s.radio.active==RadioFeed.Cue.COURIER and s.sound_mask&(1<<ArenaPowers.Sound.GLITCH),"Leonid courier at 360")
+	s.overdrive = 1
+	s.overdrive_ticks = 0
+	s.courier_pos = s.trails[0].body[7]
+	var money := s.battle_money
+	var charge := s.mega_charge
+	s.advance_courier()
+	check(not s.courier_ticks and s.battle_money==money+25 and s.mega_charge==charge+30 and s.hitstop_req==3,"courier intercepted by body")
+	s = Simulation.new(22,0)
+	s.start_intrusion(false)
+	s.energy = 0.1
+	s.exhausted = true
+	for i: int in 12:
+		s.step(Vector2.RIGHT,true)
+	check(s.boosting and s.energy>0.1 and s.crystal.count==1 and s.overload_ticks==468,"overload free dash and crystal")
+	s = Simulation.new(42,0,0,5)
+	s.tick = 2699
+	s.step(Vector2.RIGHT,false)
+	check(s.intrusion_done and (s.courier_ticks==720 or s.overload_ticks==480),"boss intrusion on tick 2700")
+	m = s.mission
+	m.enter_boss(s)
+	m.armor = 3
+	m.damage(s,Mission.RAM)
+	check(m.rage and m.shrink_ticks==150 and s.hitstop_req==3,"rage warning")
+	m.immunity = 999
+	for i: int in 300:
+		m.update(s)
+	check(absf(s.edge-334.4)<0.01 and not m.shrink_ticks,"rage reduces field width by 15 percent")
+	m.armor = 1
+	m.immunity = 0
+	m.damage(s,Mission.RAM)
+	for i: int in 84:
+		m.finale(s)
+	check(s.edge==ArenaPowers.EDGE and m.phase==Mission.Phase.WON,"burst restores field")
+
+func clear_dir(folder: String) -> void:
+	if not DirAccess.dir_exists_absolute(folder):
+		return
+	var dir := DirAccess.open(folder)
+	if dir:
+		for sub: String in dir.get_directories():
+			clear_dir(folder.path_join(sub))
+		for file: String in dir.get_files():
+			DirAccess.remove_absolute(folder.path_join(file))
+	DirAccess.remove_absolute(folder)
+
+func v210_assets() -> void:
+	var names := ["scene_01_base_hub","scene_02_prologue_morning","scene_03_prologue_invasion","scene_04_prologue_launch",
+		"scene_05_season2_lava","scene_06_season3_ice","scene_07_season45_storm_citadel","scene_08_finale_tea",
+		"scene_09_prologue_irina","scene_10_prologue_alarm"]
+	var ok := true
+	for name: String in names:
+		var path: String = "res://assets/scenes/"+name+".webp"
+		var bytes := FileAccess.get_file_as_bytes(path)
+		var img := Image.new()
+		var loaded: bool = img.load_webp_from_buffer(bytes)==OK
+		var tex: Texture2D = load(path)
+		ok = ok and loaded and img.get_width()==1280 and img.get_height()==720 and bytes.size()<=280000 and tex!=null and tex.get_size()==Vector2(1280,720)
+	check(ok and names.size()==10,"ten imported 1280x720 WebP scenes, each no larger than 280 KB")
+	var src := DirAccess.open("res://src")
+	var no_preload: bool = src!=null
+	if src:
+		for file: String in src.get_files():
+			if file.ends_with(".gd"):
+				no_preload = no_preload and not FileAccess.get_file_as_string("res://src/"+file).contains('preload("res://assets/scenes/')
+	check(no_preload,"scene illustrations are loaded on demand, never preloaded")
+	check(preload("res://assets/arena/base_decor.svg").get_size()==Vector2(1440,96) and svg_check(),"base decor atlas with 15 icons and SVG bounds")
+
+func v210_fixes(arena: Node2D) -> void:
+	var folder := fixture_dir.path_join("v210fix")
+	DirAccess.make_dir_recursive_absolute(folder)
+	var menu: Node2D = load("res://menu.tscn").instantiate()
+	menu.save = SaveManager.new(folder)
+	root.add_child(menu)
+	await process_frame
+	menu.save.data = menu.save.blank()
+	var fit: bool = true
+	for j: int in 6:
+		var b: Rect2 = menu.slot(j)
+		var stars := Rect2(b.position.x+262,b.position.y+8,108,36)
+		var title := Rect2(b.position.x+14,b.position.y+58,b.size.x-28,34)
+		var goal := Rect2(b.position.x+14,b.position.y+96,b.size.x-28,24)
+		var btn := Rect2(b.position.x+40,b.position.y+128,300,54)
+		fit = fit and not stars.intersects(title) and not title.intersects(goal) and not goal.intersects(btn) and b.encloses(btn)
+	check(fit and menu.slot(0).size==Vector2(380,190),"v2.1 stage cards separate stars, title, goal and play button")
+	var title_text: String = "Руководитель и создатель игры — "+preload("res://src/author.gd").NAME
+	var text_w: float = ThemeDB.fallback_font.get_string_size(title_text,HORIZONTAL_ALIGNMENT_LEFT,-1,menu.TITLE_PX).x
+	check(menu.TITLE_PX==28 and menu.TITLE_WIDTH==1020 and 208.0+menu.TITLE_WIDTH<=1280.0 and text_w<=menu.TITLE_WIDTH,"creator title uses clean 28px type without wallet clipping")
+	arena.sim.overdrive = 2
+	arena.sim.overdrive_ticks = 120
+	arena.hud.refresh(arena.sim)
+	var plate: Polygon2D = arena.hud.drive_plate
+	var back: Polygon2D = arena.hud.drive_back
+	check(plate is Polygon2D and back is Polygon2D and plate.color.r>0.9 and plate.color.g>0.7 and plate.modulate.a==1 and back.modulate.a==1 and back.color.a>0.8 and arena.hud.drive.modulate.a==1 and plate.position==arena.hud.drive.position+Vector2(-8,-8),"DRIVE badge has a precreated dark plate with gold frame")
+	arena.sim.overdrive = 1
+	arena.hud.refresh(arena.sim)
+	check(plate.modulate.a==0 and back.modulate.a==0,"drive plate hides with the badge")
+	var a: Node2D = load("res://arena.tscn").instantiate()
+	a.sector = 0
+	a.stage = 0
+	root.add_child(a)
+	await process_frame
+	var mv: MissionView = a.mission_view
+	var help: Rect2 = mv.HELP_BOX
+	var font: Font = ThemeDB.fallback_font
+	var number_rect := Rect2(Vector2(236,120),font.get_string_size("1-1",HORIZONTAL_ALIGNMENT_LEFT,-1,23))
+	var clear: bool = help.size==Vector2(28,28) and mv.GOALS_PANEL.encloses(help) and help.position.x>=number_rect.end.x and not help.intersects(number_rect)
+	for i: int in mv.lives.size():
+		var heart_rect := Rect2(mv.lives[i].position-Vector2(18.5,18.5),Vector2(37,37))
+		clear = clear and not help.intersects(heart_rect)
+	for j: int in 2:
+		var tick_pos: Vector2 = mv.goals[j].position+mv.ticks[j].position
+		var tick_rect := Rect2(tick_pos,font.get_string_size(mv.ticks[j].text,HORIZONTAL_ALIGNMENT_LEFT,-1,29))
+		var row := Rect2(mv.goals[j].position,Vector2(255,50))
+		clear = clear and not help.intersects(tick_rect) and not help.intersects(row)
+	var frame_ok: bool = mv.help_frame is MissionView.HelpBadge and mv.help_frame.box==help and mv.HELP_BOX.size==Vector2(28,28) and MissionView.HelpBadge.RADIUS==14.0
+	check(clear and frame_ok,"goal help question mark sits in a 28x28 round frame right of X-Y inside the goals panel")
+	a.free()
+	menu.free()
+	clear_dir(folder)
+
+func v210_base() -> void:
+	var folder := fixture_dir.path_join("v210base")
+	DirAccess.make_dir_recursive_absolute(folder)
+	var menu: Node2D = load("res://menu.tscn").instantiate()
+	menu.save = SaveManager.new(folder)
+	root.add_child(menu)
+	await process_frame
+	menu.save.data = menu.save.blank()
+	var d: Dictionary = menu.save.data
+	d.stage_stars.fill(3)
+	d.unlocked_stage = 29
+	d.prologue_seen = true
+	d.rescued_mask = 1023
+	d.seasons_seen_mask = 31
+	menu.show_screen(menu.Screen.HOME)
+	await process_frame
+	check(menu.base_hub.visible and menu.base_hub.art!=null and menu.base_hub.art.resource_path.ends_with("scene_01_base_hub.webp") and menu.base_hub.rescued_dinos()==10,"live base panorama loads with ten rescued dinosaurs")
+	check(not menu.base_hub.exchange_left and not menu.base_hub.speech_left and menu.base_hub.speech_index==-1,"home opens with the speech plate hidden")
+	var leonid_phrases_ok: bool = BaseHub.LEONID_PHRASES.size()==2
+	for line: String in BaseHub.LEONID_PHRASES:
+		var low: String = line.to_lower()
+		leonid_phrases_ok = leonid_phrases_ok and low.contains("рыбалк") and low.contains("малин") and low.contains("ча")
+	var intro_ok: bool = BaseHub.INTRO_PHRASES.size()==6 and BaseHub.PHRASES.size()==12
+	for line: String in BaseHub.INTRO_PHRASES:
+		var low_intro: String = line.to_lower()
+		intro_ok = intro_ok and not low_intro.contains("леонид") and not low_intro.contains("рыбалк") and not low_intro.contains("малин") and not low_intro.contains("чайн")
+	check(intro_ok and BaseHub.TASKS.size()==15 and leonid_phrases_ok and menu.base_hub.leonid_visible() and menu.base_hub.phrase_pool_size()==20 and menu.base_hub.phrase_lines.size()==20,"base has 6 spoiler-free intro phrases, 12 later phrases, 2 peaceful Leonid lines, 15 tasks and reconciled Leonid")
+	var hub_src := FileAccess.get_file_as_string("res://src/base_hub.gd")
+	check(not hub_src.contains("LEONID_BOX") and not hub_src.contains("LEONID_BUBBLE") and not hub_src.contains("villain_leonid") and not hub_src.contains("label_rect"),"no permanent Leonid portrait, bubble or long task label remains")
+	menu.press(menu.BASE.get_center())
+	check(menu.screen==menu.Screen.BASE,"dino base sign opens the dino base screen")
+	menu.back()
+	menu.press(menu.HANGAR.get_center())
+	check(menu.screen==menu.Screen.HANGAR,"lab sign opens the hangar")
+	menu.back()
+	menu.press(menu.CAMPAIGN.get_center())
+	check(menu.screen==menu.Screen.MAP,"portal campaign button opens the season map")
+	menu.back()
+	menu.press(menu.FREE.get_center())
+	check(menu.screen==menu.Screen.PLAY and menu.arena!=null and not menu.base_hub.visible and menu.base_hub.art==null,"portal free arena starts battle and unloads base art")
+	menu.home()
+	menu.press(menu.CREATOR.get_center())
+	check(menu.screen==menu.Screen.CREATOR,"project leader plate opens the creator profile")
+	menu.back()
+	menu.press(menu.REWARDS.get_center())
+	check(menu.screen==menu.Screen.TROPHIES,"rewards footer opens trophies")
+	menu.back()
+	menu.press(menu.HELP.get_center())
+	check(menu.screen==menu.Screen.HELP,"how-to-play footer opens")
+	menu.press(menu.CLOSE_HELP.get_center())
+	menu.press(menu.SETTINGS.get_center())
+	check(menu.screen==menu.Screen.SETTINGS and menu.settings.visible,"settings footer opens settings")
+	menu.back()
+	menu.home()
+	var footer_ok: bool = menu.CREATOR.position.y==611 and menu.CREATOR.size.y==73
+	for rect: Rect2 in [menu.REWARDS,menu.HELP,menu.SETTINGS,menu.EXIT]:
+		footer_ok = footer_ok and rect.position.y==611 and rect.size.y==73 and not rect.intersects(menu.CREATOR)
+	check(footer_ok,"footer row aligned at y=611 h=73: creator, rewards, help, settings, exit")
+	var before: int = menu.base_hub.speech_index
+	menu.press(menu.base_hub.TABLE.get_center())
+	check(before==-1 and menu.base_hub.speech_index==0 and menu.base_hub.speech_left==BaseHub.SPEECH_TIME and menu.sound.last_cue==ArenaPowers.Sound.UI,"tapping the table triggers a live team phrase")
+	check(BaseHub.SPEECH_TIME==3.5 and BaseHub.IDLE_INTERVAL==16.0 and BaseHub.BUBBLE.size.x<=340,"speech plate is compact and lasts 3.5 seconds")
+	menu.base_hub.speech_left = 0.0
+	menu.base_hub.exchange_left = 0.0
+	menu.base_hub.speech_timer = 15.99
+	before = menu.base_hub.speech_index
+	menu.base_hub._process(20.0)
+	check(menu.base_hub.speech_index==before and menu.base_hub.speech_left==0.0,"idle table bubble never opens by itself after twenty seconds")
+	menu.base_hub._process(3.51)
+	check(menu.base_hub.speech_left==0.0,"speech bubble stays hidden while idle")
+	menu.base_hub.speech_index = 17
+	menu.base_hub.speak()
+	check(menu.base_hub.speech_index==18 and menu.base_hub.speech_index>=BaseHub.INTRO_PHRASES.size()+BaseHub.PHRASES.size(),"reconciled Leonid lines appear only after the contextual pool")
+	menu.base_hub.speech_left = 0.0
+	menu.base_hub.exchange_left = 0.0
+	menu.base_hub.speech_timer = 0.0
+	d.unlocked_stage = 12
+	check(menu.base_hub.season_color()==Mission.TINT[2],"portal ring follows the highest open season color")
+	d.unlocked_stage = 29
+	d.stage_stars[29] = 0
+	var off: bool = menu.base_hub.leonid_visible()
+	d.stage_stars[29] = 3
+	check(not off and menu.base_hub.leonid_visible(),"reconciled Leonid appears only after 5-6")
+	menu.show_screen(menu.Screen.HOME)
+	check(menu.save.base_tasks_unlocked()==15 and menu.base_hub.next_task()==0 and menu.base_hub.task_hit(menu.base_hub.TASKS[0].point),"cleared profile opens all 15 base tasks in order")
+	d.coins = 0
+	d.xp = 0
+	d.pilot_level = 1
+	d.pilot_paid = 1
+	d.free_chests = 0
+	d.gold_chests = 0
+	menu.press(menu.base_hub.TASKS[0].point)
+	check(menu.base_task==0 and menu.sound.last_cue==ArenaPowers.Sound.UI,"task marker opens its compact window")
+	menu.press(menu.BASE_TASK_OK.get_center())
+	check(menu.base_task==-1 and int(d.base_tasks_mask)==1 and d.coins==40 and d.xp==40 and menu.sound.last_cue==ArenaPowers.Sound.WIN and menu.base_hub.spark_left>0 and menu.base_hub.exchange_left>0 and menu.base_hub.exchange.size()==2,"first task pays 40 coins and 40 XP with sparks, WIN and a two-line exchange")
+	check(menu.base_hub.next_task()==1 and menu.base_hub.task_hit(menu.base_hub.TASKS[1].point) and not menu.base_hub.task_hit(menu.base_hub.TASKS[0].point),"next task marker moves to the next object")
+	var tasks_ok := true
+	for i: int in range(1,15):
+		tasks_ok = tasks_ok and menu.base_hub.next_task()==i
+		var free_before: int = d.free_chests
+		menu.press(menu.base_hub.TASKS[i].point)
+		tasks_ok = tasks_ok and menu.base_task==i
+		menu.press(menu.BASE_TASK_OK.get_center())
+		tasks_ok = tasks_ok and (int(d.base_tasks_mask)&(1<<i))!=0 and menu.base_task==-1
+		tasks_ok = tasks_ok and (d.free_chests==free_before+1 if (i+1)%5==0 else d.free_chests==free_before)
+	check(tasks_ok and int(d.base_tasks_mask)==32767 and menu.base_hub.next_task()==-1 and d.free_chests==3 and d.coins==690 and d.xp==600 and d.pilot_level==4,"all 15 tasks execute once with 5th-task keys and exact rewards")
+	check(not menu.base_hub.complete_task(0) and int(d.base_tasks_mask)==32767,"completed base task cannot be repeated")
+	var copy := SaveManager.new(folder)
+	copy.restore()
+	check(copy.data.base_tasks_mask==32767 and copy.data.xp==600 and copy.data.coins==690,"base task progress persists on disk")
+	var s2 := SaveManager.new()
+	s2.data = s2.blank()
+	s2.data.stage_stars[0] = 3
+	s2.data.stage_stars[1] = 3
+	var first_unlock: bool = s2.base_tasks_unlocked()==1
+	s2.data.stage_stars[2] = 3
+	s2.data.stage_stars[3] = 3
+	check(first_unlock and s2.base_tasks_unlocked()==2,"every two cleared stages unlock the next base task")
+	menu.free()
+	clear_dir(folder)
+
+func v210_cinema() -> void:
+	var folder := fixture_dir.path_join("v210cine")
+	DirAccess.make_dir_recursive_absolute(folder)
+	var menu: Node2D = load("res://menu.tscn").instantiate()
+	menu.save = SaveManager.new(folder)
+	root.add_child(menu)
+	await process_frame
+	menu.save.data = menu.save.blank()
+	menu.show_screen(menu.Screen.HOME)
+	check(menu.PROLOGUE_BAND==Rect2(0,542,1280,178) and menu.PROLOGUE_BAND.size.y<=180 and menu.SEASON_BAND==Rect2(0,582,1280,138) and menu.SEASON_START.size.y==76 and menu.SEASON_BAND.encloses(menu.SEASON_START),"cinematic bands: compact 178 px prologue strip and 138 px season strip with button inside")
+	var zoom_ok: bool = menu.SEASON_ZOOMS.max()<=1.06 and menu.SEASON_KEN_ZOOM<=1.06 and menu.SEASON_KEN_PAN==Vector2.ZERO and menu.SEASON_ZOOMS.size()==5
+	for i: int in 5:
+		zoom_ok = zoom_ok and menu.SEASON_FOCUS[i]==Vector2(0.5,0.5)
+	check(zoom_ok,"season title cards stay on a full 16:9 centred frame with gentle 1.05 Ken Burns")
+	menu.press(menu.CAMPAIGN.get_center())
+	check(menu.screen==menu.Screen.PROLOGUE and menu.card==0 and menu.scene_path.ends_with("scene_01_base_hub.webp") and menu.scene_art!=null and menu.ken_tween!=null and menu.ken_tween.is_valid(),"prologue opens on the base panorama with gentle Ken Burns")
+	menu.ken_tween.custom_step(20.0)
+	check(menu.ken_zoom<=1.03 and menu.ken_shift==Vector2.ZERO,"prologue Ken Burns stays at or below 1.03 with no edge pan")
+	menu.advance()
+	check(menu.card==1 and menu.scene_path.ends_with("scene_09_prologue_irina.webp"),"prologue frame 2 switches to Irina's oven scene")
+	menu.advance()
+	check(menu.card==2 and menu.scene_path.ends_with("scene_02_prologue_morning.webp"),"prologue frame 3 switches to the morning scene")
+	menu.advance()
+	check(menu.card==3 and menu.scene_path.ends_with("scene_10_prologue_alarm.webp") and menu.alarm_flash==0.0,"prologue frame 4 switches to Ekaterina's alarm scene without alarm()")
+	menu.advance()
+	check(menu.card==4 and menu.scene_path.ends_with("scene_03_prologue_invasion.webp") and menu.alarm_flash>0 and menu.sound.last_cue==ArenaPowers.Sound.SIREN and menu.comic_shift>0,"prologue frame 5 switches to Leonid's invasion with red flash, siren and shake")
+	menu.advance()
+	check(menu.card==5 and menu.scene_path.ends_with("scene_04_prologue_launch.webp"),"prologue frame 6 switches to the launch scene")
+	menu.press(menu.PROLOGUE_NEXT.get_center())
+	await process_frame
+	check(menu.screen==menu.Screen.HOME and menu.save.data.prologue_seen and menu.scene_art==null,"first prologue finish saves seen, opens Home and releases the scene")
+	menu.save.data.unlocked_stage = 29
+	menu.save.data.seasons_seen_mask = 0
+	for i: int in 5:
+		menu.show_screen(menu.Screen.MAP)
+		menu.press(menu.region(i).get_center())
+		var ok: bool = menu.screen==menu.Screen.SEASON_INTRO and menu.sector==i and not (menu.save.data.seasons_seen_mask&(1<<i))
+		ok = ok and menu.scene_path.ends_with(menu.SCENE_PATHS[menu.SEASON_SCENES[i]].get_file())
+		ok = ok and is_equal_approx(menu.scene_zoom,menu.SEASON_ZOOMS[i]) and menu.scene_zoom<=1.06 and menu.scene_focus==Vector2(0.5,0.5) and menu.ken_shift==Vector2.ZERO and menu.season_start_label()=="НАЧАТЬ СЕЗОН  ›" and menu.intro_tween!=null and menu.ken_tween!=null
+		menu.press(menu.SEASON_START.get_center())
+		ok = ok and menu.screen==menu.Screen.STAGES and (menu.save.data.seasons_seen_mask&(1<<i))!=0
+		check(ok,"season %d title card: 16:9 scene, zoom, seen mask and start" % (i+1))
+	menu.show_screen(menu.Screen.STAGES)
+	menu.press(menu.SEASON_CARD.get_center())
+	check(menu.screen==menu.Screen.SEASON_INTRO and menu.intro_rewatch and menu.sector==4 and menu.season_start_label()=="К ЭТАПАМ  ›","season title card can be replayed from the stages screen with an open-season label")
+	menu.press(menu.INTRO_BACK.get_center())
+	check(menu.screen==menu.Screen.STAGES,"season title back returns to stages")
+	menu.save.data.seasons_seen_mask = 0
+	menu.sector = 0
+	menu.stage = 5
+	menu.played_titan = false
+	menu.payout = {"coins":0,"xp":0,"score":0,"fresh":3,"dead":false,"last_cause":"","place":1,"best":1,"kills":0,"contracts":0,"cups":0}
+	menu.show_screen(menu.Screen.VICTORY)
+	check(menu.victory_title()=="СЕЗОН 1 ЗАВЕРШЁН!" and menu.victory_next_label()=="К СЕЗОНУ 2  ›","boss victory shows the season banner and the next season button")
+	menu.advance()
+	check(menu.screen==menu.Screen.SEASON_INTRO and menu.sector==1 and menu.scene_path.ends_with("scene_05_season2_lava.webp") and not (menu.save.data.seasons_seen_mask&2),"next season opens with its title card")
+	menu.press(menu.SEASON_START.get_center())
+	check(menu.screen==menu.Screen.STAGES and (menu.save.data.seasons_seen_mask&2)!=0,"next season title card starts season two")
+	menu.sector = 4
+	menu.stage = 5
+	menu.played_titan = false
+	menu.payout = {"coins":140,"xp":120,"score":400,"fresh":3,"dead":false,"last_cause":"","place":1,"best":6,"kills":10,"contracts":0,"cups":0}
+	menu.show_screen(menu.Screen.FINAL)
+	check(menu.scene_path.ends_with("scene_08_finale_tea.webp") and menu.scene_art!=null and menu.music.current==MusicRack.Track.CREDITS and menu.FINAL_BAND.position.y==560 and menu.ken_tween!=null,"final tea scene, credits music, low band and slow zoom")
+	var faces_safe: bool = menu.FINAL_BAND.position.y>=520.0 and menu.DEFEAT.contains("малину") and menu.DEFEAT.contains("пироги")
+	menu.press(menu.NEXT.get_center())
+	await process_frame
+	check(faces_safe and menu.credits!=null and menu.credits.TEXT[5]=="Сделано вместе","final button opens credits with the exact closing line")
+	menu.back()
+	menu.sector = 0
+	menu.stage = 0
+	menu.brief(0,0)
+	check(menu.screen==menu.Screen.BRIEF and menu.scene_path.ends_with("scene_04_prologue_launch.webp") and menu.scene_art!=null,"brief chapter has its season widescreen background")
+	menu.sector = 4
+	menu.stage = 0
+	menu.brief(4,0)
+	check(menu.screen==menu.Screen.BRIEF and menu.scene_path.ends_with("scene_07_season45_storm_citadel.webp") and is_equal_approx(menu.scene_zoom,1.0) and menu.scene_focus==Vector2(0.5,0.5),"season five brief uses the full-frame citadel background")
+	menu.home()
+	check(menu.scene_art==null and menu.base_hub.art!=null,"home releases season art and loads the base panorama")
+	menu.free()
+	clear_dir(folder)
+
+func v210_titan() -> void:
+	var save := SaveManager.new()
+	save.data = save.blank()
+	var d: Dictionary = save.data
+	check(d.has("titan_stars") and d.titan_stars.size()==30 and d.titan_mode==false and d.base_tasks_mask==0 and d.seasons_seen_mask==0,"v2.1.0 save fields exist")
+	d.stage_stars[5] = 1
+	check(save.titan_unlocked(0) and not save.titan_unlocked(1) and save.any_titan() and save.available(0,1,true) and not save.available(0,1,false),"titan opens only a biome with all six regular stages cleared")
+	d.stage_stars.fill(3)
+	d.unlocked_stage = 9
+	check(save.titan_unlocked(4) and save.available(2,0,true) and not save.available(2,0,false),"30 regular stars open titan for every biome")
+	var normal := Simulation.new(6317,0,0,0,null,false)
+	var titan := Simulation.new(6317,0,0,0,null,true)
+	var big_n := 0
+	var big_t := 0
+	for i: int in range(1,normal.actors):
+		if normal.trails[i].level>=5:
+			big_n += 1
+		if titan.trails[i].level>=5:
+			big_t += 1
+	check(titan.titan_mode and titan.mission.titan_mode and titan.mission.max_lives==3 and titan.mission.lives==3 and normal.mission.max_lives==4 and normal.mission.lives==4,"titan strictly has three hearts")
+	check(Simulation.new(6317,0,0,0,legendary(),true).mission.max_lives==4,"titan with Aegis caps at four hearts")
+	check(is_equal_approx(titan.bot_factor,normal.bot_factor*1.18) and is_equal_approx(titan.bot_turn,normal.bot_turn*1.18),"titan bots are 18 percent faster and turnier")
+	check(big_t>big_n and big_t>=big_n+2,"titan spawns more level 5-6 predators")
+	var stage_checks := true
+	var t0 := Simulation.new(1,0,0,0,null,true).mission
+	stage_checks = stage_checks and t0.goal_need(0)==Mission.titan_value(Mission.HUNT_KILLS[0]) and t0.scaled(Mission.HUNT_KILLS[0])==Mission.titan_value(Mission.HUNT_KILLS[0])
+	var t1 := Simulation.new(1,0,0,1,null,true).mission
+	stage_checks = stage_checks and t1.convoy_total==Mission.titan_value(Mission.CONVOY_CARS[0]) and t1.goal_need(0)==Mission.titan_value(Mission.CONVOY_CARS[0])
+	var t2 := Simulation.new(1,0,0,2,null,true).mission
+	stage_checks = stage_checks and t2.goal_need(0)==Mission.titan_value(Mission.RING_GOALS[0])
+	var t4 := Simulation.new(1,0,0,4,null,true).mission
+	stage_checks = stage_checks and t4.start_armor==Mission.GUARD_ARMOR[0]+2 and t4.required==Mission.GUARD_NEED[0]
+	var t5 := Simulation.new(1,0,0,5,null,true).mission
+	stage_checks = stage_checks and t5.required==Mission.titan_value(Mission.NEED[0]) and t5.goal_need(0)==Mission.titan_value(Mission.NEED[0]) and t5.start_armor==Mission.ARMOR[0]+2 and t5.attack_pause(62)==53 and t5.attack_pause(38)==32 and t5.attack_pause(78)==66
+	var t5_sim := Simulation.new(1,0,0,5,null,true)
+	t5_sim.mission.enter_boss(t5_sim)
+	stage_checks = stage_checks and t5_sim.mission.timer==53 and Mission.titan_value(5)==7 and Mission.titan_value(Mission.NEED[0])==351
+	check(stage_checks,"titan goals +35 percent rounded up, +2 armor and 15 percent shorter attack pauses")
+	var folder := fixture_dir.path_join("v210t")
+	DirAccess.make_dir_recursive_absolute(folder)
+	var normal_save := SaveManager.new(folder.path_join("n"))
+	DirAccess.make_dir_recursive_absolute(normal_save.path.get_base_dir())
+	normal_save.data = normal_save.blank()
+	normal_save.data.unlocked_stage = 29
+	normal_save.data.stage_stars = [0,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3]
+	var ns := Simulation.new(38,0,0,0,null,false)
+	ns.tick = 9000
+	ns.mission.phase = Mission.Phase.WON
+	ns.mission.lives = 3
+	var np := normal_save.settle(ns,true,false)
+	check(np.coins==65 and np.xp==65 and np.stars==3 and np.fresh==3 and normal_save.data.stage_stars[0]==3,"normal payout reference is 65 coins and 65 XP")
+	var titan_save := SaveManager.new(folder.path_join("t"))
+	DirAccess.make_dir_recursive_absolute(titan_save.path.get_base_dir())
+	titan_save.data = titan_save.blank()
+	titan_save.data.unlocked_stage = 29
+	titan_save.data.stage_stars = [0,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3]
+	var ts := Simulation.new(38,0,0,0,null,true)
+	ts.tick = 9000
+	ts.mission.phase = Mission.Phase.WON
+	ts.mission.lives = 3
+	var tp := titan_save.settle(ts,true,false)
+	check(tp.coins==98 and tp.xp==98 and tp.stars==3 and tp.fresh==3 and titan_save.data.titan_stars[0]==3 and titan_save.data.stage_stars[0]==0 and titan_save.data.unlocked_stage==29,"titan pays x1.5 and stores ruby stars separately")
+	check(titan_save.settle(ts,true,false).is_empty() and titan_save.data.titan_stars[0]==3,"titan payout settles only once")
+	titan_save.data.titan_mode = true
+	titan_save.save()
+	var copy := SaveManager.new(titan_save.path.get_base_dir())
+	copy.restore()
+	check(copy.data.titan_mode and copy.data.titan_stars[0]==3 and copy.data.titan_stars.size()==30 and copy.valid(copy.read(copy.path)),"titan mode and stars persist on disk")
+	var menu: Node2D = load("res://menu.tscn").instantiate()
+	menu.save = SaveManager.new(folder.path_join("ui"))
+	DirAccess.make_dir_recursive_absolute(menu.save.path.get_base_dir())
+	root.add_child(menu)
+	await process_frame
+	menu.save.data = menu.save.blank()
+	var md: Dictionary = menu.save.data
+	menu.show_screen(menu.Screen.MAP)
+	menu.press(menu.MODE_TITAN.get_center())
+	check(not md.titan_mode,"titan cannot be enabled before any biome qualifies")
+	md.stage_stars[0] = 3
+	md.stage_stars[1] = 3
+	md.stage_stars[2] = 3
+	md.stage_stars[3] = 3
+	md.stage_stars[4] = 3
+	md.stage_stars[5] = 3
+	menu.show_screen(menu.Screen.MAP)
+	menu.press(menu.MODE_TITAN.get_center())
+	var on_map: bool = md.titan_mode and menu.save.titan_unlocked(0)
+	menu.press(menu.MODE_NORMAL.get_center())
+	var off_map: bool = not md.titan_mode
+	check(on_map and off_map,"map mode switch toggles normal and titan")
+	md.titan_mode = false
+	menu.sector = 1
+	menu.show_screen(menu.Screen.STAGES)
+	menu.press(menu.MODE_TITAN.get_center())
+	check(not md.titan_mode and not menu.titan_here(),"titan switch stays locked for an incomplete biome")
+	menu.sector = 0
+	menu.show_screen(menu.Screen.STAGES)
+	menu.press(menu.MODE_TITAN.get_center())
+	check(md.titan_mode and menu.titan_here(),"titan switch activates for a completed biome")
+	menu.press(menu.slot(0).get_center())
+	check(menu.screen==menu.Screen.BRIEF and menu.titan_here(),"titan stages open from the stage grid")
+	menu.press(menu.SKIP.get_center())
+	menu.press(menu.NEXT.get_center())
+	var a: Node2D = menu.arena
+	a.set_physics_process(false)
+	check(a!=null and a.titan_mode and a.sim.titan_mode and a.sim.mission.titan_mode and a.sim.mission.lives==3 and a.sim.mission.max_lives==3,"titan battle starts with three hearts and mission flag")
+	menu.home()
+	md.stage_stars.fill(0)
+	for i: int in 10:
+		md.stage_stars[i] = 3
+	md.unlocked_stage = 9
+	md.titan_mode = false
+	menu.sector = 2
+	menu.show_screen(menu.Screen.STAGES)
+	menu.press(menu.MODE_TITAN.get_center())
+	var unlocked_titan: bool = md.titan_mode and not menu.save.open(13) and menu.save.available(2,1,true)
+	menu.press(menu.slot(1).get_center())
+	check(unlocked_titan and menu.screen==menu.Screen.BRIEF,"30 regular stars open otherwise locked titan stages")
+	menu.press(menu.SKIP.get_center())
+	menu.press(menu.NEXT.get_center())
+	a = menu.arena
+	a.set_physics_process(false)
+	check(a!=null and menu.played_titan and a.titan_mode and a.sim.mission.titan_mode and md.stage_stars[13]==0,"titan-only stage runs without changing regular stars")
+	check(menu.stage_star_color(true)==menu.RUBY and menu.stage_star_color(false)==menu.GOLD and menu.RUBY==Color("ff416b"),"titan stars are ruby")
+	menu.played_titan = true
+	menu.screen = menu.Screen.VICTORY
+	menu.sector = 2
+	menu.stage = 1
+	check(menu.victory_title()=="ЭТАП ТИТАНА ПРОЙДЕН!" and menu.victory_next_label()=="СЛЕДУЮЩИЙ ЭТАП","titan victory has its own title and next label")
+	menu.stage = 5
+	check(menu.victory_next_label()=="К ЭТАПАМ" and menu.victory_title()=="ЭТАП ТИТАНА ПРОЙДЕН!","titan boss returns to stages")
+	menu.played_titan = false
+	check(menu.victory_title()=="СЕЗОН 3 ЗАВЕРШЁН!" and menu.victory_next_label()=="К СЕЗОНУ 4  ›","regular boss victory still closes the season")
+	menu.home()
+	var ui_copy := SaveManager.new(menu.save.path.get_base_dir())
+	ui_copy.restore()
+	check(ui_copy.data.titan_mode and ui_copy.data.titan_stars.size()==30,"titan toggle persists on disk")
+	menu.free()
+	clear_dir(folder)
+
+func v210_bench() -> void:
+	var sim := Simulation.new(6317,550,-1,2,legendary(),true)
+	sim.deck.mask = 33
+	for i: int in 600:
+		if i==0:
+			sim.start_event(ArenaPowers.Event.SHOWER)
+			sim.attach(2)
+		sim.step(Vector2.from_angle(i*0.012),i%200<41)
+	var before: int = OS.get_static_memory_usage()
+	var objects: int = int(Performance.get_monitor(Performance.OBJECT_COUNT))
+	var total: int = 0
+	var ok := true
+	for i: int in 6000:
+		var aim := Vector2.from_angle(i*0.012)
+		if i%480 == 0:
+			sim.attach(0)
+			sim.attach(2)
+			sim.attach(3)
+			sim.start_event(1+(floori(i/480.0))%4)
+		begin_us = Time.get_ticks_usec()
+		sim.step(aim,i%200<41)
+		total += Time.get_ticks_usec()-begin_us
+		ok = ok and sim.crystal.count>=550 and sim.crystal.count+sim.inventory.available==600 and sim.trails.size()==15
+	var net: int = OS.get_static_memory_usage()-before
+	var diff: int = int(Performance.get_monitor(Performance.OBJECT_COUNT))-objects
+	print("TITAN ARENA BENCH warmup=600 samples=6000 mean_us=",total/6000.0," NET static_bytes=",net," objects=",diff)
+	check(ok and total<9000000 and net==0 and diff==0,"titan arena 6000 steps below 1.5 ms, zero net bytes and objects")
+	var s := Simulation.new(6317,500,4,5,legendary(),true)
+	s.deck.mask = 33
+	s.mission.enter_boss(s)
+	var elapsed := 0
+	var mem := 0
+	var drift := 0
+	var count := int(Performance.get_monitor(Performance.OBJECT_COUNT))
+	for i: int in 6600:
+		stress(s)
+		var direction := Vector2.from_angle(i*0.015)
+		if i==600:
+			mem = OS.get_static_memory_usage()
+		var t := Time.get_ticks_usec()
+		s.step(direction,i%70<17)
+		if i>=600:
+			elapsed += Time.get_ticks_usec()-t
+			drift = maxi(drift,absi(OS.get_static_memory_usage()-mem))
+	var rex_net: int = OS.get_static_memory_usage()-mem
+	var rex_objects: int = int(Performance.get_monitor(Performance.OBJECT_COUNT))-count
+	print("TITAN REX BENCH warmup=600 samples=6000 mean_us=",elapsed/6000.0," NET static_bytes=",rex_net," objects=",rex_objects," drift=",drift," warnings=",s.mission.warned)
+	check(s.tick==6600 and s.mission.warned>3 and elapsed<9000000 and rex_net==0 and rex_objects==0 and drift==0,"titan Rex 6000 steps below 1.5 ms with zero drift")
+	var a: Node2D = load("res://arena.tscn").instantiate()
+	a.sector = 4
+	a.stage = 5
+	a.titan_mode = true
+	a.profile = legendary()
+	root.add_child(a)
+	await process_frame
+	await process_frame
+	a.sim.deck.mask = 33
+	a.sim.mission.titan_mode = true
+	a.sim.titan_mode = true
+	a.sim.mission.max_lives = 4
+	a.sim.mission.lives = 4
+	a.sim.mission.enter_boss(a.sim)
+	a.sim.mission.armor = 9
+	a.sim.mission.start_armor = 9
+	drift = 0
+	var start_tick: int = a.sim.tick
+	for i: int in 1440:
+		if a.sim.mission.phase>=Mission.Phase.BURST:
+			a.ended = false
+		stress(a.sim)
+		a.pilot.boost_id = 1 if i%70<17 else -1
+		if i%390==0:
+			a.sim.radio.say(0)
+		a.pilot.course = Vector2.from_angle(i*0.015)
+		if i==240:
+			mem = OS.get_static_memory_usage()
+			count = int(Performance.get_monitor(Performance.OBJECT_COUNT))
+		a._physics_process(Simulation.DT)
+		a._process(Simulation.DT)
+		if i>=240:
+			drift = maxi(drift,absi(OS.get_static_memory_usage()-mem))
+	rex_net = OS.get_static_memory_usage()-mem
+	rex_objects = int(Performance.get_monitor(Performance.OBJECT_COUNT))-count
+	print("TITAN FRAME samples=1200 net_bytes=",rex_net," max_abs_drift_bytes=",drift," objects=",rex_objects)
+	check(drift==0 and rex_net==0 and rex_objects==0 and a.sim.tick>start_tick,"titan 5-6 scene keeps zero byte and object drift across 1200 physics and draw pairs")
+	a.free()
+
+func v220_assets() -> void:
+	check(preload("res://assets/arena/obstacles.svg").get_size()==Vector2(768,128) and preload("res://assets/arena/enemies_v2.svg").get_size()==Vector2(384,96),"v2.2 obstacle 6x128 and battle entity 4x96 SVG atlases imported")
+	var svg_names := DirAccess.get_files_at("res://assets/arena")
+	var atlas_count := 0
+	for file: String in svg_names:
+		if file.ends_with(".svg"):
+			atlas_count += 1
+	check(svg_check() and atlas_count>=40 and "obstacles.svg" in svg_names and "enemies_v2.svg" in svg_names,"all 40 arena SVG atlases pass coordinate and rotation bounds")
+	var sfx_names := ["gem","coin","module","dash","mega","shield","boom","egg","ui","siren","boss_hit","victory","cut","ring","glitch","overdrive","laser","shatter","fanfare","star_pop","firework","level_up","chest_open","boss_warn"]
+	var sfx_ok := true
+	for name: String in sfx_names:
+		var stream := load("res://assets/audio/sfx/"+name+".wav") as AudioStreamWAV
+		sfx_ok = sfx_ok and stream!=null and stream.get_length()>0.05
+	check(sfx_ok and sfx_names.size()==24 and SoundRack.CUES.size()==24,"all 24 WAV SFX load with positive length")
+	check(ArenaPowers.Sound.LASER==16 and ArenaPowers.Sound.SHATTER==17 and ArenaPowers.Sound.FANFARE==18 and ArenaPowers.Sound.BOSS_WARN==23 and SoundRack.CUES[ArenaPowers.Sound.FANFARE].resource_path.ends_with("fanfare.wav") and SoundRack.CUES[ArenaPowers.Sound.BOSS_WARN].resource_path.ends_with("boss_warn.wav"),"LASER, SHATTER and the six new cues are wired into ArenaPowers.Sound and SoundRack.CUES")
+	var rack := SoundRack.new()
+	root.add_child(rack)
+	rack.cue(ArenaPowers.Sound.LASER)
+	rack.cue(ArenaPowers.Sound.SHATTER)
+	check(rack.last_cue==ArenaPowers.Sound.SHATTER and rack.played==2,"new SFX cue ids play through SoundRack")
+	rack.free()
+	var pack_src := FileAccess.get_file_as_string("res://tools/package_android.py")
+	check(pack_src.contains("!=24") and pack_src.contains("24 WAV"),"android packaging expects 24 WAV SFX")
+	var gen_src := FileAccess.get_file_as_string("res://tools/generate_sfx.py")
+	check(gen_src.contains('"laser"') and gen_src.contains('"shatter"'),"SFX generator defines laser and shatter")
+
+func v220_base() -> void:
+	var folder := fixture_dir.path_join("v220base")
+	DirAccess.make_dir_recursive_absolute(folder)
+	var menu: Node2D = load("res://menu.tscn").instantiate()
+	menu.save = SaveManager.new(folder)
+	root.add_child(menu)
+	await process_frame
+	menu.save.data = menu.save.blank()
+	var d: Dictionary = menu.save.data
+	d.stage_stars.fill(3)
+	d.unlocked_stage = 29
+	d.prologue_seen = true
+	d.rescued_mask = 1023
+	d.seasons_seen_mask = 31
+	menu.show_screen(menu.Screen.HOME)
+	await process_frame
+	var hub: BaseHub = menu.base_hub
+	check(hub.BUBBLE.size.x<=340 and hub.BUBBLE.size.y==76 and hub.BUBBLE.position.x>=hub.TABLE.end.x and hub.BUBBLE.position.y>=430 and hub.BUBBLE.end.y<611 and hub.bubble_clear(hub.BUBBLE),"speech plate is compact beside the table and clear of oven, table, buttons and footer")
+	check(hub.BUBBLE.size==Vector2(336,76) and hub.BUBBLE.position==Vector2(524,514) and not hub.BUBBLE.intersects(hub.OVEN) and not hub.BUBBLE.intersects(menu.CAMPAIGN) and not hub.BUBBLE.intersects(menu.FREE) and not hub.BUBBLE.intersects(hub.TABLE) and not hub.BUBBLE.intersects(menu.TOP[0]) and not hub.BUBBLE.intersects(Rect2(0,611,1280,109)),"speech plate geometry avoids FREE, CAMPAIGN, OVEN, TABLE, TOP and footer")
+	check(hub.bubble_tail.size()==3 and hub.bubble_tail[1].y>hub.BUBBLE.end.y and hub.TABLE.has_point(hub.bubble_tail[1]),"speech tail points down to the table")
+	var chips_ok := true
+	var bubble_ok := true
+	for i: int in 15:
+		d.base_tasks_mask = (1<<i)-1
+		var box: Rect2 = hub.marker_rect(i)
+		chips_ok = chips_ok and hub.next_task()==i and box.has_point(hub.TASKS[i].point) and box.size==hub.CHIP
+		var chip_plus: Rect2 = box.grow(4.0)
+		chips_ok = chips_ok and not chip_plus.intersects(menu.CAMPAIGN) and not chip_plus.intersects(menu.FREE) and not chip_plus.intersects(menu.HANGAR) and not chip_plus.intersects(menu.BASE)
+		chips_ok = chips_ok and chip_plus.position.x>=0.0 and chip_plus.end.x<=1280.0 and chip_plus.position.y>=128.0 and chip_plus.end.y<611.0
+		for t: int in 4:
+			chips_ok = chips_ok and not chip_plus.intersects(menu.TOP[t])
+		var plate: Rect2 = hub.bubble_rect()
+		bubble_ok = bubble_ok and hub.bubble_clear(plate) and not plate.intersects(box) and not plate.intersects(menu.CAMPAIGN) and not plate.intersects(menu.FREE) and not plate.intersects(hub.OVEN) and not plate.intersects(hub.TABLE) and plate.end.y<611.0
+		for t: int in 4:
+			bubble_ok = bubble_ok and not plate.intersects(menu.TOP[t])
+		if i==7:
+			bubble_ok = bubble_ok and plate.position.y<hub.BUBBLE.position.y and not plate.intersects(menu.CAMPAIGN) and not plate.intersects(hub.OVEN)
+	check(chips_ok,"all 15 task chips stay inside the screen, contain their task point and clear CAMPAIGN, FREE, HANGAR, BASE, TOP and the footer row")
+	check(bubble_ok,"speech plate never overlaps any active task chip, CAMPAIGN, FREE, OVEN, TABLE, TOP or footer and moves up for task 8")
+	var hub_src := FileAccess.get_file_as_string("res://src/base_hub.gd")
+	check(not hub_src.contains("draw_texture_rect_region(DECOR") and not hub_src.contains("draw_center(RING,spot") and not hub_src.contains("draw_center(GEM,FIRE") and hub_src.contains("OVEN_FIRE") and hub_src.contains("smoke_boost") and hub_src.contains("trophy_light") and hub_src.contains("LAB_FLASKS") and hub_src.contains("GARLAND") and hub_src.contains("DINO_TINTS") and hub_src.contains("Vector2(1.0,0.34)"),"base hub has no flat decor overlay or lab reticles and draws oven, lab, garland, shadows and trophy atmosphere")
+	d.base_tasks_mask = 0
+	var dino_ok: bool = hub.DINO_HOMES.size()==10 and hub.DINO_SCALES.size()==10 and hub.DINO_TINTS.size()==10 and hub.DINO_FLIP.size()==10
+	var uniq := {}
+	var tints := {}
+	var flips := 0
+	var min_x := 9999.0
+	var max_x := -9999.0
+	var min_y := 9999.0
+	var max_y := -9999.0
+	for i: int in 10:
+		var home: Vector2 = hub.DINO_HOMES[i]
+		var size_scale: float = hub.DINO_SCALES[i]
+		uniq[home] = true
+		tints[hub.DINO_TINTS[i].to_html()] = true
+		if hub.DINO_FLIP[i]:
+			flips += 1
+		min_x = minf(min_x,home.x)
+		max_x = maxf(max_x,home.x)
+		min_y = minf(min_y,home.y)
+		max_y = maxf(max_y,home.y)
+		dino_ok = dino_ok and home.x>=20.0 and home.x<=420.0 and home.y>=150.0 and home.y<=310.0 and size_scale>=0.32 and size_scale<=0.40
+		var body := Rect2(home-Vector2(20,20),Vector2(40,40))
+		dino_ok = dino_ok and body.end.y<330.0 and body.position.x>=0.0
+		for t: int in 4:
+			dino_ok = dino_ok and not body.intersects(menu.TOP[t])
+	check(dino_ok and uniq.size()==10 and tints.size()==10 and flips>=2 and flips<=8 and max_x-min_x>=300.0 and max_y-min_y>=70.0 and not hub.DINO_HOMES.has(Vector2(78,170)),"ten rescued dinosaurs have ten natural tints, 0.32..0.40 scale and ten equally spread homes across terraces, bridge and path")
+	check(hub.speech_left==0.0 and hub.exchange_left==0.0 and hub.speech_index==-1,"home stays free of permanent speech bubbles")
+	var wrapped_ok := true
+	for lines: PackedStringArray in hub.phrase_lines:
+		wrapped_ok = wrapped_ok and lines.size()>=1 and lines.size()<=2
+	for pair: Array in hub.exchange_lines:
+		wrapped_ok = wrapped_ok and pair[0].size()<=2 and pair[1].size()<=2
+	check(wrapped_ok and hub.phrase_lines.size()==20 and hub.BUBBLE.size.y>=76,"all 20 table phrases wrap into at most two lines inside the compact plate")
+	menu.press(Vector2(120,500))
+	check(not hub.table_hit(Vector2(120,500)) and hub.speech_left==0.0,"tapping the garden does not open the table speech plate")
+	var table_center: Vector2 = hub.TABLE.get_center()
+	menu.press(table_center)
+	check(hub.table_hit(table_center) and hub.speech_left==BaseHub.SPEECH_TIME and menu.sound.last_cue==ArenaPowers.Sound.UI,"tapping the table opens a timed team phrase")
+	for k: int in 120:
+		hub._process(1.0/60.0)
+	var mem_before := OS.get_static_memory_usage()
+	var obj_before := int(Performance.get_monitor(Performance.OBJECT_COUNT))
+	for k: int in 1200:
+		hub._process(1.0/60.0)
+		if k%240==0:
+			hub.speak()
+	var hub_drift := OS.get_static_memory_usage()-mem_before
+	var hub_objects := int(Performance.get_monitor(Performance.OBJECT_COUNT))-obj_before
+	check(hub_drift==0 and hub_objects==0,"base hub processing and table speech keep zero static byte and object drift over 1200 ticks")
+	menu.free()
+	clear_dir(folder)
+
+func v220_ui() -> void:
+	var folder := fixture_dir.path_join("v220ui")
+	DirAccess.make_dir_recursive_absolute(folder)
+	var menu: Node2D = load("res://menu.tscn").instantiate()
+	menu.save = SaveManager.new(folder)
+	root.add_child(menu)
+	await process_frame
+	menu.save.data = menu.save.blank()
+	menu.show_screen(menu.Screen.HOME)
+	await process_frame
+	var d: Dictionary = menu.save.data
+	d.unlocked_stage = 29
+	d.seasons_seen_mask = 0
+	menu.open_season(4,false)
+	await process_frame
+	check(menu.screen==menu.Screen.SEASON_INTRO and menu.sector==4 and menu.scene_zoom==1.0 and menu.scene_focus==Vector2(0.5,0.5) and menu.ken_shift==Vector2.ZERO and menu.season_start_label()=="НАЧАТЬ СЕЗОН  ›","season five opens full-frame at 1.0 centred with a start label")
+	menu.press(menu.SEASON_START.get_center())
+	check(menu.screen==menu.Screen.STAGES and (int(menu.save.data.seasons_seen_mask)&(1<<4))!=0,"finishing the season card marks it seen")
+	menu.open_season(4,true)
+	check(menu.season_start_label()=="К ЭТАПАМ  ›","seen season shows the to-stages label")
+	menu.show_screen(menu.Screen.HELP)
+	menu.guide_page = 0
+	for i: int in 3:
+		menu.press(menu.GUIDE_NEXT.get_center())
+	check(menu.guide_page==3 and menu.GUIDE_TITLES.size()==4 and menu.TIPS.size()==16,"how-to-play has a fourth battle-core page")
+	menu.press(menu.GUIDE_NEXT.get_center())
+	check(menu.guide_page==3,"guide stops at the last page")
+	var guide_text := ""
+	for i: int in range(12,16):
+		for row: String in menu.TIPS[i]:
+			guide_text += row.to_lower()+" "
+	check(guide_text.contains("препятств") and guide_text.contains("кристалл") and guide_text.contains("энергощит") and guide_text.contains("мин") and guide_text.contains("турел") and not guide_text.contains("px"),"guide page covers obstacles, crystal barriers, shield-bearers, mines and turrets without px")
+	var stars := []
+	for i: int in 30:
+		stars.append(0)
+	stars[0] = 3
+	var sm := SaveManager.new()
+	sm.decode({"schema":2,"stage_stars":stars.duplicate(),"unlocked_stage":7,"settings":{},"stats":{}})
+	check(sm.data.seasons_seen_mask==3 and sm.sector_stars(0)==3 and sm.sector_stars(1)==0,"decode marks a biome seen when unlocked_stage passed its first stage")
+	sm.decode({"schema":2,"stage_stars":stars.duplicate(),"unlocked_stage":0,"settings":{},"stats":{}})
+	check(sm.data.seasons_seen_mask==1,"decode marks a biome seen when its stage already has stars")
+	sm.decode(sm.blank())
+	check(sm.data.seasons_seen_mask==0,"clean profile keeps all title cards unseen")
+	menu.save.data = sm.blank()
+	menu.save.data.unlocked_stage = 7
+	menu.save.data.seasons_seen_mask = 3
+	menu.save.data.prologue_seen = true
+	menu.show_screen(menu.Screen.MAP)
+	menu.press(menu.region(1).get_center())
+	check(menu.screen==menu.Screen.STAGES and menu.sector==1,"migrated seen biome opens its stage grid directly")
+	var mf := fixture_dir.path_join("v220mig")
+	DirAccess.make_dir_recursive_absolute(mf)
+	var saved := SaveManager.new(mf)
+	var raw := {"schema":2,"stage_stars":stars.duplicate(),"unlocked_stage":7,"settings":{},"stats":{},"prologue_seen":true,"titan_stars":stars.duplicate(),"titan_mode":false,"base_tasks_mask":0,"seasons_seen_mask":0,"claimed_star_chests":0,"claimed_trophy_rewards":0,"rescued_mask":0,"active_companion":-1,"talents":[0,0,0,0,0,0],"inventory":[],"equipped":[-1,-1,-1,-1],"chest_pity":0,"unlocked_skins":1,"active_skin":0,"medals_mask":0,"coins":0,"xp":0,"pilot_level":1,"pilot_paid":1,"trophies":0,"losses":0,"free_chests":0,"gold_chests":0,"total_crystals":0}
+	put_text(saved.path,JSON.stringify(raw))
+	saved.restore()
+	var reread := saved.read(saved.path)
+	check(saved.data.seasons_seen_mask==3 and reread.has("seasons_seen_mask") and int(reread.get("seasons_seen_mask",0))==3 and saved.open(6),"migrated seasons_seen_mask is rewritten on disk")
+	menu.free()
+	clear_dir(mf)
+	clear_dir(folder)
+
+func v220_startup() -> void:
+	var clean := fixture_dir.path_join("v220cleanstart")
+	clear_dir(clean)
+	DirAccess.make_dir_recursive_absolute(clean)
+	var mc: Node2D = load("res://menu.tscn").instantiate()
+	mc.save = SaveManager.new(clean)
+	root.add_child(mc)
+	await process_frame
+	var clean_ok: bool = mc.screen==mc.Screen.PROLOGUE and mc.card==0 and not mc.save.data.prologue_seen and not mc.save.failed and not mc.base_hub.visible and mc.base_hub.art==null and mc.save.valid(mc.save.read(mc.save.path))
+	mc.free()
+	var mig := fixture_dir.path_join("v220migstart")
+	clear_dir(mig)
+	DirAccess.make_dir_recursive_absolute(mig)
+	var seed_save := SaveManager.new(mig)
+	var raw: Dictionary = seed_save.blank()
+	raw.erase("seasons_seen_mask")
+	raw.unlocked_stage = 7
+	raw.prologue_seen = true
+	raw.stage_stars[0] = 3
+	raw.coins = 123
+	raw.titan_stars[0] = 2
+	raw.base_tasks_mask = 7
+	put_text(seed_save.path,JSON.stringify(raw))
+	var mm: Node2D = load("res://menu.tscn").instantiate()
+	mm.save = SaveManager.new(mig)
+	root.add_child(mm)
+	await process_frame
+	var mig_ok: bool = mm.screen==mm.Screen.HOME and not mm.save.failed and mm.save.data.seasons_seen_mask==3 and int(mm.save.data.coins)==123 and int(mm.save.data.titan_stars[0])==2 and int(mm.save.data.base_tasks_mask)==7 and int(mm.save.read(mm.save.path).get("seasons_seen_mask",-1))==3
+	check(clean_ok and mig_ok,"clean profile auto-opens the prologue, migrated profile opens Home, both with save.failed false")
+	mm.free()
+	clear_dir(mig)
+	clear_dir(clean)
+
+func v220_input() -> void:
+	var p := PilotInput.new()
+	p.layout(Rect2(0,0,1280,720),Vector2(640,360))
+	p.press(1,Vector2(100,300))
+	p.drag(1,Vector2(100,200))
+	check(p.steer_id==1 and p.course==Vector2.UP,"joystick steers before cancel")
+	p.cancel()
+	p.drag(1,Vector2(140,300))
+	check(p.steer_id==1 and p.anchor==Vector2(140,300) and p.course==Vector2.UP,"held drag after cancel recaptures the joystick")
+	p.drag(1,Vector2(140,240))
+	check(p.course==Vector2.UP,"recaptured drag steers immediately")
+	p.cancel()
+	p.course = Vector2.RIGHT
+	p.drag(2,Vector2(900,300))
+	check(p.steer_id==PilotInput.NONE and p.course==Vector2.RIGHT,"right-half drag is not captured in left-hand mode")
+	p.drag(2,p.boost)
+	p.drag(2,p.mega)
+	p.drag(2,p.pause)
+	check(p.steer_id==PilotInput.NONE,"boost, mega and pause drags never capture steering")
+	p.press(3,p.boost)
+	p.drag(3,Vector2(200,300))
+	check(p.boost_id==3 and p.steer_id==PilotInput.NONE,"boost finger never recaptures steering")
+	p.release(3)
+	p.tap = true
+	p.drag(4,Vector2(900,300))
+	check(p.steer_id==4 and p.anchor==p.center and p.course==(Vector2(900,300)-p.center).normalized(),"tap mode recaptures any safe drag from the center anchor")
+	p.cancel()
+	p.tap = false
+	p.press(5,Vector2(80,300))
+	p.press(6,Vector2(120,250))
+	check(p.steer_id==5,"second finger does not steal an active joystick")
+
+func titan_arena_frames() -> void:
+	var scene: Node2D = load("res://arena.tscn").instantiate()
+	scene.titan_mode = true
+	root.add_child(scene)
+	scene.set_physics_process(false)
+	await process_frame
+	await process_frame
+	var mem := 0
+	var count := 0
+	var drift := 0
+	for i: int in 1440:
+		scene.pilot.course = Vector2.from_angle(i*0.015)
+		scene.pilot.boost_id = 1 if i%70<17 else -1
+		if i==240:
+			mem = OS.get_static_memory_usage()
+			count = int(Performance.get_monitor(Performance.OBJECT_COUNT))
+		scene._physics_process(Simulation.DT)
+		scene._process(Simulation.DT)
+		if i>=240:
+			drift = maxi(drift,absi(OS.get_static_memory_usage()-mem))
+	var net := OS.get_static_memory_usage()-mem
+	var diff := int(Performance.get_monitor(Performance.OBJECT_COUNT))-count
+	print("TITAN ARENA FRAME samples=1200 net_bytes=",net," drift=",drift," objects=",diff)
+	check(scene.sim.tick>1200 and drift==0 and net==0 and diff==0,"Titan free arena physics and draw stable")
+	scene.free()
+
+func v220_field() -> void:
+	var layout := true
+	var spawns := true
+	var mix := true
+	for biome: int in range(-1,5):
+		for stage: int in 6:
+			for hard: bool in [false,true]:
+				var world := Simulation.new(302+stage,0,biome,stage,null,hard)
+				var m := world.mission
+				var solids: int = [4,8,10,8,8,10][biome+1]
+				layout = layout and world.obs_count==solids+[4,6,6,6,6,8][biome+1]
+				for k: int in world.obs_count:
+					var d := world.obs_pos[k].distance_to(Simulation.CENTER)
+					layout = layout and world.nearby_obstacle(world.obs_pos[k])==k and d>=520 and (stage!=1 or absf(d-1100)>150)
+					layout = layout and world.obs_kind[k]==(maxi(biome,0) if k<solids else 5)
+				var scouts := 0
+				var miners := 0
+				var shields := 0
+				for bot: Trail in world.trails:
+					spawns = spawns and world.clear_ground(bot.body[0],bot.hit_radius)
+					match bot.enemy_class:
+						Trail.EnemyClass.SCOUT: scouts += 1
+						Trail.EnemyClass.MINER: miners += 1
+						Trail.EnemyClass.SHIELDED: shields += 1
+				mix = mix and scouts>=(4 if m and stage==2 else 2)
+				if hard or biome<0 or biome>=2:
+					mix = mix and miners>=(3 if hard else 2) and shields>=(3 if hard else 2)
+				if not m:
+					continue
+				spawns = spawns and world.clear_ground(world.event_pos,120)
+				for k: int in m.turret_count:
+					layout = layout and world.clear_ground(m.turret_pos[k],68) and absf(m.turret_pos[k].distance_to(Simulation.CENTER)-1100)>150
+				if stage==3:
+					world.eggs = 1
+					m.update(world)
+					spawns = spawns and world.clear_ground(m.portal_pos,115)
+				if stage>=4:
+					m.enter_boss(world)
+					for k: int in m.mine_count:
+						spawns = spawns and world.clear_ground(m.mines.point[k],56)
+	check(layout,"all obstacle counts, center, convoy route and turrets")
+	check(spawns,"safe heads, eggs, evacuation portals and boss mines")
+	check(mix,"regular and Titan classes, guaranteed ring targets")
+	var s := Simulation.new(202,0,0,0)
+	var a := s.trails[0]
+	var b := s.trails[1]
+	var k := s.obs_count-1
+	var p := s.obs_pos[k]
+	a.grace = 0
+	a.body[0] = p
+	s.collide_obstacle(a,true)
+	check(not a.hit and s.obs_alive[k] and a.body[0].distance_to(p)>46+a.hit_radius,"small snake rebounds at crystal")
+	a.body[0] = p
+	s.boosting = true
+	s.collide_obstacle(a,true)
+	check(not s.obs_alive[k] and s.obs_cd[k]==1800 and s.crystal.count==7 and s.coins.count==47 and s.mega_charge==6 and s.hitstop_req==2 and s.sound_mask&(1<<ArenaPowers.Sound.SHATTER),"dash shatters barrier with loot")
+	for i: int in 1800:
+		s.restore_barriers()
+	check(not s.obs_alive[k] and not s.obs_cd[k],"barrier holds while head nearby")
+	a.body[0] = Simulation.CENTER
+	s.restore_barriers()
+	check(s.obs_alive[k],"barrier returns after clearance")
+	s.boosting = false
+	a.mass = Trail.THRESHOLD[3]
+	a.body[0] = p
+	s.collide_obstacle(a,true)
+	a.mass = 15
+	s.mega_ticks = 1
+	a.body[0] = s.obs_pos[k-1]
+	s.collide_obstacle(a,true)
+	check(not s.obs_alive[k] and not s.obs_alive[k-1],"level four and mega shatter")
+	s.mega_ticks = 0
+	p = s.obs_pos[0]
+	a.body[0] = p+Vector2.RIGHT*60
+	a.angle = PI/2
+	s.collide_obstacle(a,true)
+	check(not a.hit and absf(cos(a.angle))<0.1,"glancing slide")
+	s.modules[ArenaPowers.Module.SHIELD] = 60
+	a.body[0] = p
+	s.collide_obstacle(a,true)
+	check(not a.hit and not s.modules[ArenaPowers.Module.SHIELD] and a.grace>0,"shield absorbs solid")
+	a.grace = 0
+	a.body[0] = p
+	s.collide_obstacle(a,true)
+	s.resolve()
+	check(s.last_cause=="Удар о преграду" and s.mission.lives==3,"solid head-on damage")
+	b.body[0] = p
+	s.collide_obstacle(b,false)
+	check(b.body[0].distance_to(p)>54+b.hit_radius and s.sensor(p-Vector2.RIGHT*104,0,1),"bot sensor and push out")
+	s = Simulation.new(12,0)
+	s.actors = 2
+	a = s.trails[0]
+	b = s.trails[1]
+	p = Simulation.CENTER
+	a.mass = Trail.THRESHOLD[5]
+	a.grace = 0
+	b.reset(p,0,15)
+	b.mass = Trail.THRESHOLD[2]
+	b.enemy_class = Trail.EnemyClass.SHIELDED
+	b.grace = 0
+	s.rebuild_hulls()
+	s.resolve()
+	check(not s.kills and not s.crashes and s.rebound and s.sound_mask&(1<<ArenaPowers.Sound.SHATTER),"shielded frontal block")
+	s.hulls.clear()
+	s.hulls.insert(Trail.CAP+9,p)
+	s.resolve()
+	check(s.tail_cuts==1,"shielded vulnerable behind")
+	b.enemy_class = Trail.EnemyClass.MINER
+	b.mine_cd = 0
+	b.tail_grace = 0
+	b.escape_ticks = 0
+	s.lay_mine(b)
+	check(s.enemy_mines.pool.available==11 and b.mine_cd==270 and s.enemy_mines.left[0]==420,"miner uses fixed pool")
+	s.enemy_mines.xy[0] = p
+	s.mega_ticks = 10
+	s.mega_charge = 0
+	s.tick_mines()
+	check(s.enemy_mines.pool.available==12 and s.mega_charge==4 and not a.hit,"mega clears enemy mine")
+	s.mega_ticks = 0
+	s.enemy_mines.add(p,Vector2.ZERO,420)
+	s.tick_mines()
+	s.hulls.clear()
+	s.resolve()
+	check(s.last_cause=="Подрыв на мине","enemy mine death")
+	s = Simulation.new(99,0,2,2)
+	s.actors = 2
+	a = s.trails[0]
+	b = s.trails[1]
+	b.grace = 0
+	b.mass = 500
+	check(b.enemy_class==Trail.EnemyClass.SCOUT and b.level==2,"scout level cap")
+	b.trapped = true
+	var origin := b.body[0]
+	s.step(Vector2.RIGHT,false)
+	check(absf(b.body[0].distance_to(origin)-s.bot_speed(1)*Simulation.DT*0.38)<0.01,"scout panic slowdown")
+	b.reset(p,0,12)
+	b.enemy_class = Trail.EnemyClass.SCOUT
+	b.grace = 0
+	a.mass = Trail.THRESHOLD[5]
+	for j: int in 49:
+		a.body[j] = p+Vector2.from_angle(deg_to_rad(j*5.0))*680
+	a.count = 30
+	s.capture(b)
+	check(b.trapped and not b.hit and b.trap_ratio<0.01,"145 degree ice net at 680")
+	a.count = 49
+	s.hulls.clear()
+	s.resolve()
+	check(s.encircles==1 and s.crystal.count==36 and s.battle_money==6 and s.mega_charge==38,"240 degree scout ring triple drop, 25 plus scaled kill")
+	s = Simulation.new(120,0,4,0)
+	var m := s.mission
+	a = s.trails[0]
+	a.grace = 0
+	for i: int in 150:
+		m.update(s)
+	check(m.turret_count==3 and m.turret_state[0]==2 and m.turret_timer[0]==55,"turret aims for 150 ticks")
+	for i: int in 20:
+		m.update(s)
+	var locked := m.turret_angle[0]
+	a.body[0] = p+Vector2.DOWN*200
+	for i: int in 35:
+		m.update(s)
+	check(m.turret_angle[0]==locked and m.turret_state[0]==3 and m.turret_timer[0]==28 and s.sound_mask&(1<<ArenaPowers.Sound.LASER) and not a.hit,"last 35 ticks locked, laser miss")
+	a.body[0] = m.turret_pos[0]+Vector2.LEFT*300
+	m.update(s)
+	s.resolve()
+	check(s.last_cause=="Лазер турели","laser hit")
+	s.mega_ticks = 5
+	a.body[0] = m.turret_pos[0]
+	m.update(s)
+	m.update(s)
+	check(not m.turret_state[0] and s.battle_money==15 and s.mega_charge==15 and s.hitstop_req==3,"mega destroys turret once")
+	s = Simulation.new(1,0,4,5,null,true)
+	m = s.mission
+	m.enter_boss(s)
+	check(m.turret_count==4 and m.turret_timer[0]==125,"Titan turret cap and faster aim")
+	m.attack = Mission.Attack.STRIKE
+	m.boss_trail.body.fill(Simulation.CENTER)
+	m.boss_trail.body[7] = m.turret_pos[1]
+	m.turrets(s)
+	check(m.turret_state[1]==0 and s.battle_money==15 and s.hitstop_req==3,"boss ram breaks turret")
+
+func v221_checks() -> void:
+	var menu_src := FileAccess.get_file_as_string("res://src/menu.gd")
+	var credits_src := FileAccess.get_file_as_string("res://src/credits.gd")
+	var meta_src := FileAccess.get_file_as_string("res://src/meta_screen.gd")
+	var hub_src := FileAccess.get_file_as_string("res://src/base_hub.gd")
+	check(menu_src.contains("func show_wallet() -> bool:") and menu_src.contains("if show_wallet():") and menu_src.contains("base_hub.DECOR") and menu_src.contains("Выполнено:") and menu_src.contains("РЕЖИМ СЛОЖНОСТИ:") and menu_src.contains("×1.5 наград · сложнее") and menu_src.contains("Color(RUBY,0.30)"),"v2.2.1 wallet gate, task modal icon/progress and Titan mode label are wired")
+	check(not credits_src.contains("panel(Rect2(994,28") and not credits_src.contains("balance") and not credits_src.contains("монет"),"credits draw no coin plate or balance")
+	check(meta_src.contains("650,70,570,28") and meta_src.contains("1165,16"),"pilot XP line and bar are widened without the wallet")
+	var re3 := RegEx.new()
+	re3.compile("\\d+\\.(\\d{3,})")
+	var pct2 := RegEx.new()
+	pct2.compile("\\d+\\.(\\d{2,})%")
+	var round_ok := true
+	var combos := 0
+	for id: int in 12:
+		for rarity: int in 4:
+			for level: int in range(1,6):
+				combos += 1
+				var item := {"id":id,"rarity":rarity,"level":level}
+				for text: String in [GearCatalog.value_text(item),GearCatalog.detail(item)]:
+					round_ok = round_ok and re3.search(text)==null and pct2.search(text)==null
+	check(combos==240 and round_ok,"all 240 gear combinations round percents to one decimal and never show 3+ decimals")
+	var titan_convoy := Mission.new(4,1,true)
+	check(titan_convoy.convoy_total==11 and titan_convoy.convoy_timer==10800 and titan_convoy.boss_trail.count==54 and titan_convoy.boss_trail.count<Trail.CAP-1 and titan_convoy.boss_trail.body[46].length()>=0.0 and titan_convoy.convoy_alive.size()>=11,"Titan 5-2 holds eleven convoy cars inside Trail.CAP")
+	var hunter_sim := Simulation.new(7,0,4,4)
+	var hunter_mission := hunter_sim.mission
+	var hero_pos := Simulation.CENTER
+	hunter_sim.trails[0].body[0] = hero_pos
+	var hunters: Array[int] = []
+	for i: int in range(1,hunter_sim.actors):
+		if hunter_sim.trails[i].role==0:
+			hunters.append(i)
+	for k: int in hunters.size():
+		var idx: int = hunters[k]
+		hunter_sim.trails[idx].body[0] = hero_pos+Vector2(700.0+80.0*k,0)
+		hunter_sim.trails[idx].escape_ticks = 5
+		hunter_sim.hunt_ticks[idx] = 50
+	var near_a: int = hunters[1]
+	var near_b: int = hunters[3]
+	hunter_sim.trails[near_a].body[0] = hero_pos+Vector2(100,0)
+	hunter_sim.trails[near_b].body[0] = hero_pos+Vector2(200,0)
+	hunter_mission.start_armor = 6
+	hunter_mission.armor = 3
+	hunter_mission.phase = Mission.Phase.FIGHT
+	hunter_mission.immunity = 0
+	hunter_mission.rage = false
+	hunter_sim.mega_ticks = 0
+	var raged := hunter_mission.damage(hunter_sim,Mission.TARGET)
+	check(raged and hunter_mission.rage and hunter_sim.trails[near_a].escape_ticks==0 and hunter_sim.hunt_ticks[near_a]==0 and hunter_sim.trails[near_b].escape_ticks==0 and hunter_sim.hunt_ticks[near_b]==0 and hunter_sim.trails[hunters[0]].escape_ticks==5 and hunter_sim.hunt_ticks[hunters[0]]==50,"rage clears escape and hunt timers of the two nearest hunter bots")
+	var plain_profile := PROFILE.new()
+	var skin_profile := PROFILE.new()
+	skin_profile.skin = 6
+	var plain_sim := Simulation.new(5,1,0,0,plain_profile)
+	var skin_sim := Simulation.new(5,1,0,0,skin_profile)
+	check(plain_sim.spark_dye==Color(0.5,1.0,1.0) and skin_sim.spark_dye!=plain_sim.spark_dye and skin_sim.spark_dye.b>0.7 and FileAccess.get_file_as_string("res://src/arena.gd").contains("sim.spark_dye"),"chosen skin lightly dyes standard non-fire sparks")
+	var folder := fixture_dir.path_join("v221")
+	DirAccess.make_dir_recursive_absolute(folder)
+	var menu: Node2D = load("res://menu.tscn").instantiate()
+	menu.save = SaveManager.new(folder)
+	root.add_child(menu)
+	await process_frame
+	menu.save.data = menu.save.blank()
+	var d: Dictionary = menu.save.data
+	var allowed: Array[int] = [menu.Screen.MAP,menu.Screen.STAGES,menu.Screen.TROPHIES,menu.Screen.STARS,menu.Screen.HANGAR]
+	var hidden: Array[int] = [menu.Screen.CREDITS,menu.Screen.PILOT,menu.Screen.CREATOR,menu.Screen.BASE,menu.Screen.PROLOGUE,menu.Screen.SEASON_INTRO,menu.Screen.BRIEF,menu.Screen.TASK,menu.Screen.FINAL,menu.Screen.VICTORY,menu.Screen.RETRY,menu.Screen.RESULTS,menu.Screen.HELP,menu.Screen.SETTINGS]
+	var wallet_ok := true
+	for where: int in allowed:
+		menu.screen = where
+		menu.prize = false
+		menu.reveal = -1
+		menu.status_open = false
+		menu.base_task = -1
+		wallet_ok = wallet_ok and menu.show_wallet()
+	for where: int in hidden:
+		menu.screen = where
+		menu.prize = false
+		menu.reveal = -1
+		menu.status_open = false
+		menu.base_task = -1
+		wallet_ok = wallet_ok and not menu.show_wallet()
+	menu.screen = menu.Screen.MAP
+	menu.prize = false
+	menu.reveal = -1
+	menu.status_open = false
+	menu.base_task = -1
+	menu.prize = true
+	wallet_ok = wallet_ok and not menu.show_wallet()
+	menu.prize = false
+	menu.reveal = 0
+	wallet_ok = wallet_ok and not menu.show_wallet()
+	menu.reveal = -1
+	menu.status_open = true
+	wallet_ok = wallet_ok and not menu.show_wallet()
+	menu.status_open = false
+	menu.base_task = 0
+	wallet_ok = wallet_ok and not menu.show_wallet()
+	menu.base_task = -1
+	check(wallet_ok and menu.show_wallet(),"show_wallet is true only on five screens and blocked by prize, reveal, modal status and task card")
+	menu.show_screen(menu.Screen.MAP)
+	d.coins = 456
+	await process_frame
+	await process_frame
+	check(menu.wallet_text=="456 монет","wallet remains live on allowed map screen")
+	menu.show_screen(menu.Screen.HOME)
+	d.base_tasks_mask = 3
+	d.medals_mask = 5
+	var hub: BaseHub = menu.base_hub
+	check(hub.completed_tasks()==2 and hub.medal_count()==2 and hub.task_done(0) and not hub.task_done(2),"base task and medal counters drive atmosphere intensity")
+	menu.open_base_task(0)
+	await process_frame
+	check(menu.base_task==0,"base task modal opens with icon and completed counter")
+	menu.base_task = -1
+	check(hub_src.contains("medal_count()") and hub_src.contains("completed_tasks()") and hub_src.contains("OVEN_FIRE") and hub_src.contains("CHIMNEY") and hub_src.contains("TROPHY") and hub_src.contains("GARLAND") and hub_src.contains("LAB_FLASKS"),"atmosphere layers are bound to task and medal progress")
+	menu.free()
+	clear_dir(folder)
+
+func v230_checks() -> void:
+	var menu_src := FileAccess.get_file_as_string("res://src/menu.gd")
+	var hub_src := FileAccess.get_file_as_string("res://src/base_hub.gd")
+	check(menu_src.contains("start_prologue(true)") and menu_src.contains("arena.tutorial_enabled = number==0 and stage==0 and not bool(save.data.tutorial_done)") and menu_src.contains("Екатерина прислала ключ! Открой сундук в Ангаре.") and menu_src.contains("func home_guide_hint() -> Dictionary:"),"v2.3.0 prologue replay, first-battle tutorial flag, victory gift line and base guide are wired in menu")
+	var pf := fixture_dir.path_join("v230pro")
+	clear_dir(pf)
+	DirAccess.make_dir_recursive_absolute(pf)
+	var pm: Node2D = load("res://menu.tscn").instantiate()
+	pm.save = SaveManager.new(pf)
+	root.add_child(pm)
+	await process_frame
+	var ids: Array = []
+	var text_ok: bool = pm.BOOK.PROLOGUE.size()==6
+	for row: Array in pm.BOOK.PROLOGUE:
+		ids.append(row[0])
+		text_ok = text_ok and row[1].split("\n").size()<=3
+		for row_line: String in row[1].split("\n"):
+			text_ok = text_ok and ThemeDB.fallback_font.get_string_size(row_line,0,-1,34).x<=648
+	text_ok = text_ok and String(pm.BOOK.PROLOGUE[3][1]).contains("доктор Екатерина") and not String(pm.BOOK.PROLOGUE[3][1]).contains("Леонид") and String(pm.BOOK.PROLOGUE[4][1]).contains("техно-гений Леонид") and String(pm.BOOK.PROLOGUE[5][1]).contains("навигатор Яна")
+	var prologue_ui_ok: bool = pm.PROLOGUE_BAND==Rect2(0,542,1280,178) and pm.PROLOGUE_BACK==Rect2(48,646,260,58) and pm.PROLOGUE_SKIP==Rect2(324,646,226,58) and pm.PROLOGUE_NEXT==Rect2(566,646,666,58)
+	check(pm.screen==pm.Screen.PROLOGUE and pm.card==0 and not pm.save.data.prologue_seen and pm.scene_path.ends_with("scene_01_base_hub.webp") and ids==[6,6,1,4,0,2] and text_ok and prologue_ui_ok,"clean startup opens a six-frame prologue: base, morning x3, invasion, launch with all lines within 648 px at 34 px")
+	pm.ken_tween.custom_step(20.0)
+	check(pm.ken_zoom<=1.03 and pm.ken_shift==Vector2.ZERO,"prologue Ken Burns max zoom is 1.03 with no pan")
+	pm.advance()
+	check(pm.card==1 and pm.scene_path.ends_with("scene_09_prologue_irina.webp") and pm.sound.last_cue!=ArenaPowers.Sound.SIREN,"prologue frame 2 uses Irina's oven scene without alarm")
+	pm.advance()
+	pm.advance()
+	check(pm.card==3 and pm.scene_path.ends_with("scene_10_prologue_alarm.webp") and pm.alarm_flash==0.0,"prologue frame 4 (Ekaterina) uses the alarm scene with no alarm()")
+	pm.advance()
+	check(pm.card==4 and pm.scene_path.ends_with("scene_03_prologue_invasion.webp") and pm.alarm_flash>0 and pm.sound.last_cue==ArenaPowers.Sound.SIREN,"prologue frame 5 (Leonid) switches to invasion and calls alarm + SIREN")
+	pm.advance()
+	check(pm.card==5 and pm.scene_path.ends_with("scene_04_prologue_launch.webp"),"prologue frame 6 uses the launch scene")
+	pm.press(pm.PROLOGUE_NEXT.get_center())
+	await process_frame
+	check(pm.screen==pm.Screen.HOME and pm.save.data.prologue_seen and pm.scene_art==null,"first prologue completion saves seen and returns Home")
+	pm.press(pm.CAMPAIGN.get_center())
+	check(pm.screen==pm.Screen.MAP,"campaign opens the map after the first prologue")
+	pm.press(pm.PROLOGUE_BOX.get_center())
+	check(pm.screen==pm.Screen.PROLOGUE and pm.card==0 and pm.scene_path.ends_with("scene_01_base_hub.webp"),"manual map replay restarts the prologue")
+	pm.press(pm.PROLOGUE_SKIP.get_center())
+	check(pm.screen==pm.Screen.MAP,"manual prologue replay skip returns to the map")
+	pm.free()
+	var again: Node2D = load("res://menu.tscn").instantiate()
+	again.save = SaveManager.new(pf)
+	root.add_child(again)
+	await process_frame
+	check(again.screen==again.Screen.HOME and again.save.data.prologue_seen,"a profile with prologue_seen never auto-opens the prologue again")
+	again.free()
+	clear_dir(pf)
+
+	var tf := fixture_dir.path_join("v230tut")
+	clear_dir(tf)
+	DirAccess.make_dir_recursive_absolute(tf)
+	var tm: Node2D = load("res://menu.tscn").instantiate()
+	tm.save = SaveManager.new(tf)
+	root.add_child(tm)
+	await process_frame
+	tm.save.data = tm.save.blank()
+	tm.save.data.prologue_seen = true
+	tm.show_screen(tm.Screen.HOME)
+	tm.play(0)
+	await process_frame
+	var ta: Node2D = tm.arena
+	ta.set_physics_process(false)
+	check(ta.tutorial_enabled and ta.tutorial_step==0 and ta.hud.tutorial_labels.size()==4 and ta.hud.tutorial_success_label.text==ArenaHUD.TUTORIAL_SUCCESS and ta.hud.tutorial_labels[0].text==ArenaHUD.TUTORIAL_TEXTS[0] and ta.hud.tutorial_box.position.y==ta.hud.safe.position.y+84 and ta.hud.tutorial_progress.visible and ta.hud.tutorial_progress.value==0,"first 1-1 battle starts the four-step tutorial with four prebuilt labels, Yana portrait box and progress readout")
+	ta.sim.score = 5
+	ta.tutorial_update()
+	check(ta.tutorial_step==1 and ta.hud.tutorial_labels[1].visible and not ta.hud.tutorial_progress.visible,"tutorial step 0 advances when five crystals are collected")
+	ta.sim.boosting = true
+	ta.tutorial_boost_ticks = 14
+	ta.tutorial_update()
+	check(ta.tutorial_step==2 and ta.hud.tutorial_labels[2].visible,"tutorial step 1 advances after fifteen active boost ticks")
+	ta.sim.boosting = false
+	ta.sim.tail_cuts = 1
+	ta.tutorial_update()
+	check(ta.tutorial_step==3 and ta.sim.mega_charge==100 and ta.tutorial_charged and ta.hud.tutorial_labels[3].visible,"tutorial step 2 advances after a tail cut and step 3 refills mega charge once")
+	ta.sim.activations = 1
+	ta.tutorial_update()
+	check(ta.tutorial_completed and ta.tutorial_success_ticks==150 and ta.hud.tutorial_success_label.visible and ta.hud.tutorial_step==3 and ta.hud.tutorial_box.position.y==ta.hud.safe.position.y+84,"tutorial step 3 completes on mega activation and shows the prebuilt success line for 150 ticks")
+	for i: int in 149:
+		ta.tutorial_update()
+	check(ta.tutorial_success_ticks==1 and ta.hud.tutorial_success_label.visible,"tutorial success line stays visible for 149 more ticks")
+	ta.tutorial_update()
+	check(ta.tutorial_success_ticks==0 and ta.hud.tutorial_step==-1 and not ta.hud.tutorial_success_label.visible,"tutorial success line hides exactly after 150 ticks")
+	tm.home()
+	var persisted_tut := SaveManager.new(tf)
+	persisted_tut.restore()
+	check(tm.save.data.tutorial_done and persisted_tut.data.tutorial_done,"completed tutorial sets and persists tutorial_done on leaving battle")
+	tm.save.data.tutorial_done = false
+	tm.play(0)
+	await process_frame
+	var da: Node2D = tm.arena
+	da.set_physics_process(false)
+	da.sim.score = 0
+	da.tutorial_start()
+	for i: int in 60:
+		da.tutorial_update()
+		da.hud.refresh(da.sim)
+	var tut_mem := OS.get_static_memory_usage()
+	var tut_objects := int(Performance.get_monitor(Performance.OBJECT_COUNT))
+	for i: int in 1200:
+		da.tutorial_update()
+		da.hud.refresh(da.sim)
+	var tut_bytes := OS.get_static_memory_usage()-tut_mem
+	var tut_obj_delta := int(Performance.get_monitor(Performance.OBJECT_COUNT))-tut_objects
+	check(tut_bytes==0 and tut_obj_delta==0,"tutorial state and HUD refresh keep zero static bytes and zero object growth over 1200 ticks")
+	tm.home()
+	tm.free()
+	clear_dir(tf)
+
+	var gf := fixture_dir.path_join("v230gift")
+	clear_dir(gf)
+	DirAccess.make_dir_recursive_absolute(gf)
+	var gm: Node2D = load("res://menu.tscn").instantiate()
+	gm.save = SaveManager.new(gf)
+	root.add_child(gm)
+	await process_frame
+	gm.save.data = gm.save.blank()
+	gm.save.data.prologue_seen = true
+	gm.show_screen(gm.Screen.HOME)
+	gm.play(0)
+	await process_frame
+	var ga: Node2D = gm.arena
+	ga.set_physics_process(false)
+	ga.sim.mission.phase = Mission.Phase.WON
+	ga.sim.mission.lives = 3
+	ga.sim.tick = 2000
+	ga.sim.eggs = 1
+	gm.result(true)
+	await process_frame
+	check(gm.screen==gm.Screen.VICTORY and bool(gm.payout.get("welcome_gift",false)) and gm.save.data.welcome_gift_done and gm.save.data.free_chests==1,"first victory on 1-1 grants exactly one ordinary key and marks welcome_gift_done")
+	var before_chests: int = gm.save.data.free_chests
+	var next_battle := Simulation.new(77,0,0,0)
+	next_battle.mission.phase = Mission.Phase.WON
+	next_battle.mission.lives = 3
+	next_battle.tick = 2000
+	next_battle.eggs = 1
+	var next_payout: Dictionary = gm.save.settle(next_battle,true,false)
+	check(not bool(next_payout.get("welcome_gift",false)) and gm.save.data.free_chests==before_chests,"welcome key is not paid a second time on a replay of 1-1")
+	gm.home()
+	gm.save.data.tutorial_done = true
+	gm.play(0)
+	await process_frame
+	check(not gm.arena.tutorial_enabled,"tutorial is disabled for later campaign battles once tutorial_done is set")
+	gm.home()
+	gm.free()
+	clear_dir(gf)
+
+	var bf := fixture_dir.path_join("v230base")
+	clear_dir(bf)
+	DirAccess.make_dir_recursive_absolute(bf)
+	var bm: Node2D = load("res://menu.tscn").instantiate()
+	bm.save = SaveManager.new(bf)
+	root.add_child(bm)
+	await process_frame
+	bm.save.data = bm.save.blank()
+	bm.save.data.prologue_seen = true
+	bm.show_screen(bm.Screen.HOME)
+	await process_frame
+	var hub: BaseHub = bm.base_hub
+	var bd: Dictionary = bm.save.data
+	var guide0: Dictionary = bm.home_guide_hint()
+	check(not guide0.is_empty() and guide0.rect==bm.CAMPAIGN and guide0.text=="Нажми, чтобы начать первый вылет!","fresh base guide points to CAMPAIGN")
+	bd.stage_stars.fill(3)
+	bd.unlocked_stage = 29
+	bd.welcome_gift_done = true
+	bd.free_chests = 1
+	bd.inventory = []
+	bd.rescued_mask = 0
+	bd.active_companion = -1
+	var guide1: Dictionary = bm.home_guide_hint()
+	check(not guide1.is_empty() and guide1.rect==bm.HANGAR and guide1.text=="Екатерина подарила ключ! Открой сундук!","base guide points to HANGAR after the welcome key")
+	var box1: Rect2 = bm.home_guide_box(guide1.rect,guide1.text)
+	var chip_ok: bool = hub.next_task()==0 and not box1.intersects(hub.marker_rect(hub.next_task()))
+	check(bm.guide_box_clear(box1,guide1.rect) and chip_ok and not box1.intersects(hub.OVEN),"HANGAR guide box avoids buttons, oven and the active task chip")
+	bd.inventory = [{"id":0,"rarity":0,"level":1}]
+	bd.free_chests = 0
+	bd.rescued_mask = 1
+	bd.active_companion = -1
+	var guide2: Dictionary = bm.home_guide_hint()
+	check(not guide2.is_empty() and guide2.rect==bm.BASE and guide2.text=="Выбери боевого Спутника!","base guide points to BASE when a rescued companion is not chosen")
+	var box2: Rect2 = bm.home_guide_box(guide2.rect,guide2.text)
+	check(bm.guide_box_clear(box2,guide2.rect) and not box2.intersects(hub.marker_rect(hub.next_task())) and not box2.intersects(hub.OVEN),"BASE guide box avoids buttons, oven and the active task chip")
+	bd.active_companion = 0
+	check(bm.home_guide_hint().is_empty(),"experienced base shows no guide hint")
+	hub.speech_left = 0.0
+	hub.exchange_left = 0.0
+	hub.speech_index = -1
+	hub._process(20.0)
+	check(hub.speech_index==-1 and hub.speech_left==0.0,"base speech stays hidden after twenty idle seconds")
+	var intro_pool_ok: bool = BaseHub.INTRO_PHRASES.size()==6 and BaseHub.PHRASES.size()==12 and BaseHub.LEONID_PHRASES.size()==2
+	for line: String in BaseHub.INTRO_PHRASES:
+		var low: String = line.to_lower()
+		intro_pool_ok = intro_pool_ok and not low.contains("леонид") and not low.contains("рыбалк") and not low.contains("малин") and not low.contains("чайн")
+	bm.save.data = bm.save.blank()
+	bm.save.data.prologue_seen = true
+	bm.show_screen(bm.Screen.HOME)
+	check(intro_pool_ok and hub.phrase_pool_size()==6 and not hub.later_phrases_visible() and hub.leonid_visible()==false,"clean base exposes only six spoiler-free intro phrases")
+	bd = bm.save.data
+	bd.stats.bosses_defeated = 1
+	check(bm.base_hub.later_phrases_visible() and bm.base_hub.phrase_pool_size()==18 and not bm.base_hub.leonid_visible(),"first boss unlocks the twelve later table phrases without Leonid's peaceful lines")
+	bd.stage_stars[29] = 1
+	check(bm.base_hub.leonid_visible() and bm.base_hub.phrase_pool_size()==20,"stage 5-6 unlocks two peaceful Leonid lines after the later pool")
+	var anim_ok: bool = hub.WATERFALL_A_TOP==Vector2(140,169) and hub.WATERFALL_A_BOTTOM==Vector2(140,232) and hub.WATERFALL_B_TOP==Vector2(243,179) and hub.WATERFALL_B_BOTTOM==Vector2(243,208) and hub.WATERFALL_A_SPREAD==1.5 and hub.WATERFALL_B_SPREAD==1.5 and hub.WATERFALL_A_TOP.x==hub.WATERFALL_A_BOTTOM.x and hub.WATERFALL_B_TOP.x==hub.WATERFALL_B_BOTTOM.x and hub.flame_shape.size()==8
+	anim_ok = anim_ok and hub_src.contains("for i: int in 8:") and hub_src.contains("for j: int in 6:") and hub_src.contains("for b: int in 3:") and hub_src.contains("for j: int in 8:") and hub_src.contains("WATERFALL_A_TOP") and hub_src.contains("WATERFALL_B_TOP") and not hub_src.contains("WATERFALL_TOP")
+	anim_ok = anim_ok and hub_src.contains("smoke_alpha") and hub_src.contains("bubble_alpha") and hub_src.contains("bulb_alpha") and hub_src.contains("mote_alpha") and hub_src.contains("trophy_light") and hub_src.contains("clampf(0.65+0.035*medal_count()+0.022*completed_tasks(),0.65,1.35)")
+	check(anim_ok,"base draws two strictly vertical waterfalls (8+4 streaks, 3+2 foam), three flame layers, six smoke puffs, six lab bubbles, nine bright bulbs and eight trophy motes with bounded alpha")
+	bm.free()
+	clear_dir(bf)
+
+func v231_checks() -> void:
+	var growth := Trail.new()
+	var growth_ok: bool = Trail.THRESHOLD == [0,65,180,360,620,980]
+	for lv: int in range(1,7):
+		growth.mass = Trail.THRESHOLD[lv-1]
+		growth_ok = growth_ok and growth.level == lv
+	growth.mass = 64
+	growth_ok = growth_ok and growth.level == 1
+	growth.mass = 179
+	growth_ok = growth_ok and growth.level == 2
+	growth.enemy_class = Trail.EnemyClass.SCOUT
+	growth.mass = 500
+	growth_ok = growth_ok and growth.mass == 179 and growth.level == 2
+	growth.enemy_class = Trail.EnemyClass.NORMAL
+	growth.mass = 980
+	growth_ok = growth_ok and growth.level == 6
+	var trail_src := FileAccess.get_file_as_string("res://src/trail.gd")
+	var sim_src := FileAccess.get_file_as_string("res://src/simulation.gd")
+	growth_ok = growth_ok and trail_src.contains("floori(mass*0.015)") and trail_src.contains("THRESHOLD[2]-1") and sim_src.contains("roundi((8+bot.level*3)*(1.15 if bonus.jaws>0 else 1.0))")
+	check(growth_ok,"v2.3.1 growth scale, SCOUT cap and smoother mass gain are wired")
+
+	var grace_ok := true
+	for bot_level: int in range(2,7):
+		var gs := Simulation.new(500+bot_level,0,0,0)
+		gs.actors = 2
+		var hero := gs.trails[0]
+		var bot: Trail = gs.trails[1]
+		hero.reset(Simulation.CENTER,0,15)
+		hero.mass = 15
+		hero.grace = 3.0
+		bot.reset(hero.body[0],0,15)
+		bot.enemy_class = Trail.EnemyClass.NORMAL
+		bot.mass = Trail.THRESHOLD[bot_level-1]
+		bot.grace = 0.0
+		bot.tail_grace = 0.0
+		gs.rebuild_hulls()
+		gs.resolve()
+		grace_ok = grace_ok and not bot.hit and gs.kills == 0 and gs.kills_by_player[1] == 0
+	check(grace_ok,"v2.3.1 level 2-6 bots never die or gift a kill when touching a level-1 player in grace")
+
+	var head_on := Simulation.new(590,0,0,0)
+	head_on.actors = 2
+	var h1 := head_on.trails[0]
+	var b2: Trail = head_on.trails[1]
+	h1.reset(Simulation.CENTER,0,15)
+	h1.mass = 15
+	h1.grace = 0.0
+	b2.reset(h1.body[0],0,12)
+	b2.enemy_class = Trail.EnemyClass.NORMAL
+	b2.mass = Trail.THRESHOLD[1]
+	b2.grace = 0.0
+	b2.tail_grace = 0.0
+	head_on.rebuild_hulls()
+	head_on.resolve()
+	check(not b2.hit and head_on.kills == 0,"v2.3.1 level-2 bot survives a frontal collision with a level-1 player")
+
+	var book = preload("res://src/comic_book.gd")
+	var expected_prologue: Array = [
+		[6,"На тайном острове будущего\nмы возродили динозавров и\nпостроили свою Дино-Базу."],
+		[6,"Я профессор Ирина — слежу за\nпарком и пеку хлеб. Артём,\nсадись — сварила кислые щи!"],
+		[1,"Ой, только не щи и капуста!\nЯ командир отряда и дзюдоист,\nно от капусты сразу бегу!"],
+		[4,"Я доктор Екатерина — чиню\nмодули в Ангаре! Стоп… мои\nИИ-агенты орут тревогу!"],
+		[0,"Ага! Я техно-гений Леонид!\nМои робо-змеи увели ваших\nдинозавров в леса и к озёрам!"],
+		[2,"Я навигатор Яна! Тёма-Щит и\nТихомир — по местам! Артём,\nна Дино-Змея — в погоню!"]
+	]
+	var prologue_ok: bool = book.PROLOGUE.size() == expected_prologue.size()
+	for row: int in expected_prologue.size():
+		prologue_ok = prologue_ok and book.PROLOGUE[row][0] == expected_prologue[row][0] and book.PROLOGUE[row][1] == expected_prologue[row][1]
+	check(prologue_ok,"v2.3.1 six-frame prologue explains the island, roles and threat with the exact approved wording")
+
+	var folder := fixture_dir.path_join("v231ui")
+	clear_dir(folder)
+	DirAccess.make_dir_recursive_absolute(folder)
+	var ui: Node2D = load("res://menu.tscn").instantiate()
+	ui.save = SaveManager.new(folder)
+	root.add_child(ui)
+	await process_frame
+	ui.save.data = ui.save.blank()
+	ui.save.data.prologue_seen = true
+	ui.show_screen(ui.Screen.MAP)
+	var menu_src := FileAccess.get_file_as_string("res://src/menu.gd")
+
+	ui.open_season(0,false)
+	var season_ok: bool = ui.screen == ui.Screen.SEASON_INTRO and menu_src.contains('button(INTRO_BACK,"‹ НАЗАД",PALE,false,22)') and menu_src.contains("elif screen not in [Screen.PROLOGUE, Screen.SEASON_INTRO] and back_box().has_point(p):")
+	ui.press(ui.SUB_BACK.get_center())
+	season_ok = season_ok and ui.screen == ui.Screen.SEASON_INTRO
+	ui.press(ui.INTRO_BACK.get_center())
+	season_ok = season_ok and ui.screen == ui.Screen.MAP
+	check(season_ok,"v2.3.1 season intro shows INTRO_BACK, ignores the bottom-left text click and returns with INTRO_BACK")
+
+	ui.show_screen(ui.Screen.MAP)
+	var hint_rect := Rect2(48,574.0-19.0,790,24.0)
+	var mode_rect := Rect2(564,626.0-18.0,296,24.0)
+	var map_ok: bool = ui.PROLOGUE_BOX == Rect2(342,584,206,66) and ui.SUB_BACK == Rect2(48,584,276,66)
+	map_ok = map_ok and not hint_rect.intersects(ui.SUB_BACK) and not hint_rect.intersects(ui.PROLOGUE_BOX) and not hint_rect.intersects(ui.MODE_NORMAL)
+	map_ok = map_ok and menu_src.contains('line("Пройди этап, чтобы открыть следующий",48,574,790,19,PALE,true)') and menu_src.contains('button(PROLOGUE_BOX,"ПРОЛОГ",CYAN,false,22)')
+	map_ok = map_ok and menu_src.contains('line("×1.5 наград · сложнее",564,626,296,18,RUBY)') and not mode_rect.intersects(ui.PROLOGUE_BOX) and not mode_rect.intersects(ui.MODE_NORMAL)
+	ui.press(ui.PROLOGUE_BOX.get_center())
+	map_ok = map_ok and ui.screen == ui.Screen.PROLOGUE
+	ui.press(ui.PROLOGUE_SKIP.get_center())
+	map_ok = map_ok and ui.screen == ui.Screen.MAP
+	check(map_ok,"v2.3.1 map bottom row keeps SUB_BACK 276, visible PROLOGUE button, clear hint and mode note")
+
+	ui.save.data = ui.save.blank()
+	ui.save.data.prologue_seen = true
+	ui.save.data.tutorial_done = false
+	ui.show_screen(ui.Screen.HOME)
+	ui.play(0)
+	await process_frame
+	var arena: Node2D = ui.arena
+	arena.set_physics_process(false)
+	arena.sim.tick = 0
+	arena._process(0.01)
+	var mv: MissionView = arena.mission_view
+	var banner_ok: bool = mv.start_banner.text == "СЕЗОН 1 · Квантовые Джунгли — 1-1" and mv.start_banner.visible and is_equal_approx(mv.start_banner.modulate.a,1.0) and is_equal_approx(mv.start_banner.position.y,34.0)
+	banner_ok = banner_ok and mv.panel.position.y+mv.start_banner.position.y+30.0 <= arena.hud.safe.position.y+84.0 and arena.hud.tutorial_box.position.y == arena.hud.safe.position.y+84.0
+	var biome_ok: bool = MissionView.BIOME_SHORT == ["ДЖУНГЛИ","КАНЬОН","ЛЁД","БУРИ","ЦИТАДЕЛЬ"] and mv.biome_label.text == "ДЖУНГЛИ"
+	var widest_biome: float = 0.0
+	for short_name: String in MissionView.BIOME_SHORT:
+		widest_biome = maxf(widest_biome,ThemeDB.fallback_font.get_string_size(short_name,0,-1,12).x)
+	biome_ok = biome_ok and mv.biome_label.position.x > 125.0+18.5 and mv.biome_label.position.x+widest_biome <= 236.0 and mv.biome_label.position.y+18.0 <= 150.0
+	check(banner_ok and biome_ok,"v2.3.1 mission banner names season, biome and stage above the tutorial, and the biome tag clears hearts and help")
+
+	arena.sim.tick = 149
+	arena._process(0.01)
+	var fade_ok: bool = mv.start_banner.visible and mv.start_banner.modulate.a > 0.0 and mv.start_banner.modulate.a < 0.1
+	arena.sim.tick = 150
+	arena._process(0.01)
+	fade_ok = fade_ok and not mv.start_banner.visible
+	check(fade_ok,"v2.3.1 mission banner fades through tick 149 and hides at tick 150")
+
+	for i: int in 60:
+		arena.sim.tick = i
+		mv.paint(arena.sim,arena.sim.mission,arena.hud.safe,arena.hud.radar,arena.zoom_level)
+	var banner_mem := OS.get_static_memory_usage()
+	var banner_objects := int(Performance.get_monitor(Performance.OBJECT_COUNT))
+	for i: int in 1200:
+		arena.sim.tick = i%160
+		mv.paint(arena.sim,arena.sim.mission,arena.hud.safe,arena.hud.radar,arena.zoom_level)
+	var banner_bytes := OS.get_static_memory_usage()-banner_mem
+	var banner_obj_delta := int(Performance.get_monitor(Performance.OBJECT_COUNT))-banner_objects
+	check(banner_bytes == 0 and banner_obj_delta == 0,"v2.3.1 mission banner, biome tag and goal paint keep zero static bytes and objects over 1200 ticks")
+	ui.home()
+
+	ui.save.data = ui.save.blank()
+	ui.save.data.prologue_seen = true
+	for i: int in 6:
+		ui.save.data.stage_stars[i] = 1
+	ui.stage = 0
+	ui.sector = 0
+	ui.played_titan = false
+	ui.screen = ui.Screen.VICTORY
+	ui.payout = {}
+	var base_target: bool = ui.victory_return_target() == ui.Screen.HOME and ui.base_hub.next_task() >= 0
+	ui.press(ui.SHOP.get_center())
+	check(base_target and ui.screen == ui.Screen.HOME,"v2.3.1 victory shows НА БАЗУ! with an open repair task and the button returns to Home")
+
+	ui.save.data = ui.save.blank()
+	ui.save.data.prologue_seen = true
+	ui.save.data.base_tasks_mask = 32767
+	ui.save.data.stage_stars.fill(1)
+	ui.stage = 0
+	ui.sector = 0
+	ui.screen = ui.Screen.VICTORY
+	ui.payout = {"welcome_gift":true}
+	var hangar_target: bool = ui.victory_return_target() == ui.Screen.HANGAR
+	ui.press(ui.SHOP.get_center())
+	check(hangar_target and ui.screen == ui.Screen.HANGAR,"v2.3.1 victory shows В АНГАР! for the welcome key / chest and the button returns to the Hangar")
+
+	ui.stage = 5
+	ui.screen = ui.Screen.VICTORY
+	ui.payout = {}
+	check(ui.victory_return_target() == -1 and menu_src.contains('button(SHOP,"НА БАЗУ!" if target==Screen.HOME else "В АНГАР!",GOLD,true,30)'),"v2.3.1 victory return button is limited to stage<5 and keeps NEXT available")
+
+	ui.show_screen(ui.Screen.CREATOR)
+	var rects: Array[Rect2] = [ui.CREATOR_BACK,ui.CREDIT_BOX,ui.DONATE_BOX,ui.UPDATE_BOX]
+	var row_ok: bool = ui.CREATOR_BACK == Rect2(48,584,198,66) and ui.CREDIT_BOX == Rect2(260,584,186,66) and ui.DONATE_BOX == Rect2(460,584,386,66) and ui.UPDATE_BOX == Rect2(860,584,372,66) and ui.back_box() == ui.CREATOR_BACK
+	for i: int in rects.size():
+		row_ok = row_ok and rects[i].position.y == 584.0 and rects[i].size.y == 66.0 and rects[i].end.x <= 1280.0
+		for j: int in range(i+1,rects.size()):
+			row_ok = row_ok and not rects[i].intersects(rects[j])
+	check(row_ok,"v2.3.1 creator footer fits four non-overlapping buttons in one row and uses CREATOR_BACK")
+
+	ui.donate_url = ""
+	ui.donate_open = false
+	ui.press(ui.DONATE_BOX.get_center())
+	var modal_ok: bool = ui.donate_open
+	ui.screen = ui.Screen.MAP
+	var wallet_hidden: bool = not ui.show_wallet()
+	ui.screen = ui.Screen.CREATOR
+	ui.back()
+	modal_ok = modal_ok and wallet_hidden and not ui.donate_open and ui.screen == ui.Screen.CREATOR
+	check(modal_ok,"v2.3.1 donate modal opens from the footer, hides the wallet while open and closes with back")
+
+	ui.donate_url = "http://example.com/support"
+	var https_blocked: bool = not ui.updater.valid_url(ui.donate_url) and not ui.open_donate()
+	ui.donate_url = "https://example.com/support"
+	var https_ok: bool = ui.updater.valid_url(ui.donate_url)
+	if DisplayServer.get_name() == "headless":
+		https_ok = https_ok and not ui.open_donate() and ui.donate_status != ui.DONATE_OPENED
+	check(https_blocked and https_ok,"v2.3.1 donate_url accepts only strict HTTPS and open_donate stays headless-safe")
+
+	var creator_src := FileAccess.get_file_as_string("res://src/creator_screen.gd")
+	var texts_ok: bool = ui.DONATE_TITLE == "АРТЁМУ НА МОРОЖЕНОЕ" and ui.DONATE_TEXT == "Игра полностью бесплатная и без рекламы.\nЕсли она понравилась — можно поддержать\nразработку и угостить Артёма мороженым!" and ui.DONATE_EMPTY == "Страница онлайн-поддержки появится после публикации релиза." and ui.DONATE_OPENED == "Открыта страница поддержки проекта в браузере."
+	texts_ok = texts_ok and creator_src.contains('button(DONATE_GO,"УГОСТИТЬ МОРОЖЕНЫМ ›",GOLD,true,28)') and creator_src.contains('button(DONATE_CLOSE,"ЗАКРЫТЬ",CYAN,false,22)')
+	texts_ok = texts_ok and creator_src.contains("DisplayServer.get_name()==\"headless\"") and creator_src.contains("OS.shell_open(donate_url)") and creator_src.contains("DONATE_OPENED")
+	check(texts_ok,"v2.3.1 donate modal carries the approved title, copy, HTTPS-only action and close button")
+
+	var project_src := FileAccess.get_file_as_string("res://project.godot")
+	var clean_donate: bool = ProjectSettings.has_setting("release/donate_url") and project_src.contains("donate_url")
+	var card_regex := RegEx.new()
+	card_regex.compile("[0-9]{16,19}")
+	clean_donate = clean_donate and card_regex.search(creator_src) == null and card_regex.search(project_src) == null
+	for token: String in ["юkassa","yookassa","private_key","card_number","password","secret"]:
+		clean_donate = clean_donate and not creator_src.to_lower().contains(token) and not project_src.to_lower().contains(token)
+	check(clean_donate,"v2.3.1 support block keeps donate_url empty by default and contains no payment secrets or card numbers")
+	ui.home()
+	ui.free()
+	clear_dir(folder)
+
+func v240_checks() -> void:
+	var scene_names := ["scene_01_base_hub","scene_02_prologue_morning","scene_03_prologue_invasion","scene_04_prologue_launch",
+		"scene_05_season2_lava","scene_06_season3_ice","scene_07_season45_storm_citadel","scene_08_finale_tea",
+		"scene_09_prologue_irina","scene_10_prologue_alarm"]
+	var scenes_ok := true
+	for name: String in scene_names:
+		var path: String = "res://assets/scenes/"+name+".webp"
+		var bytes := FileAccess.get_file_as_bytes(path)
+		var img := Image.new()
+		var loaded: bool = img.load_webp_from_buffer(bytes)==OK
+		var tex: Texture2D = load(path)
+		scenes_ok = scenes_ok and loaded and img.get_width()==1280 and img.get_height()==720 and bytes.size()<=280000 and tex!=null and tex.get_size()==Vector2(1280,720)
+	var logo_path := "res://assets/brand/mamazanuda_logo.webp"
+	var logo_bytes := FileAccess.get_file_as_bytes(logo_path)
+	var logo_img := Image.new()
+	var logo_loaded: bool = logo_img.load_webp_from_buffer(logo_bytes)==OK
+	var logo_tex: Texture2D = load(logo_path)
+	var logo_size: Vector2 = logo_tex.get_size()
+	var logo_ok: bool = logo_loaded and logo_size.y>=160.0 and logo_size.y<=200.0 and absf(logo_size.x/logo_size.y-896.0/382.0)<0.015 and logo_img.detect_alpha()!=Image.ALPHA_NONE
+	var prep_src := FileAccess.get_file_as_string("res://tools/prepare_assets.py")
+	var raw_ok := FileAccess.file_exists("res://assets_raw/brand/logo.svg") and FileAccess.file_exists("res://assets_raw/brand/mamazanuda_logo.png")
+	check(scenes_ok and scene_names.size()==10 and logo_ok and raw_ok and prep_src.contains("scene_09_prologue_irina") and prep_src.contains("scene_10_prologue_alarm") and prep_src.contains("280000") and prep_src.contains("mamazanuda_logo"),"v2.4.0 ten 1280x720 scenes <=280 KB, transparent proportional logo 160-200 px and raw sources")
+
+	var folder := fixture_dir.path_join("v240pro")
+	clear_dir(folder)
+	DirAccess.make_dir_recursive_absolute(folder)
+	var pm: Node2D = load("res://menu.tscn").instantiate()
+	pm.save = SaveManager.new(folder)
+	root.add_child(pm)
+	await process_frame
+	var suffixes: Array[String] = ["scene_01_base_hub.webp","scene_09_prologue_irina.webp","scene_02_prologue_morning.webp",
+		"scene_10_prologue_alarm.webp","scene_03_prologue_invasion.webp","scene_04_prologue_launch.webp"]
+	var seq_ok: bool = pm.screen==pm.Screen.PROLOGUE and pm.card==0
+	var seen := {}
+	var alarm_ok := true
+	for i: int in 6:
+		seq_ok = seq_ok and pm.scene_path.ends_with(suffixes[i])
+		seen[pm.scene_path] = true
+		if i==3:
+			alarm_ok = alarm_ok and pm.scene_path.ends_with("scene_10_prologue_alarm.webp") and pm.alarm_flash==0.0 and pm.sound.last_cue!=ArenaPowers.Sound.SIREN
+		if i==4:
+			alarm_ok = alarm_ok and pm.scene_path.ends_with("scene_03_prologue_invasion.webp") and pm.alarm_flash>0.0 and pm.sound.last_cue==ArenaPowers.Sound.SIREN
+		if i<5:
+			pm.advance()
+	var scene_loaded: bool = pm.scene_art!=null
+	pm.advance()
+	await process_frame
+	var unloaded: bool = pm.screen==pm.Screen.HOME and pm.scene_art==null and pm.scene_path==""
+	check(seq_ok and seen.size()==6 and alarm_ok and scene_loaded and unloaded,"v2.4.0 prologue maps six unique scenes, alarms only frame 5 and releases scene art on exit")
+
+	pm.press(pm.CREATOR.get_center())
+	pm.press(pm.CREDIT_BOX.get_center())
+	var about_src := FileAccess.get_file_as_string("res://src/creator_screen.gd")
+	var about_ok: bool = pm.screen==pm.Screen.ABOUT and not pm.show_wallet() and pm.LOGO.get_size().y>=160.0 and pm.CREDITS_ART!=null
+	about_ok = about_ok and about_src.contains("CREDIT_BOX,\"ОБ ИГРЕ\"") and about_src.contains("КВАНТОВЫЙ ДИНО-ЗМЕЙ: ОТРЯД АРТЁМА")
+	about_ok = about_ok and about_src.contains("Версия %s · бесплатная семейная игра без рекламы") and about_src.contains("mamazanuda.ru") and about_src.contains("Полезный семейный проект мамы")
+	about_ok = about_ok and about_src.contains("ОТКРЫТЬ САЙТ ›") and about_src.contains("АЛЬБОМ ЯНЫ (%d/10)") and about_src.contains("ФИНАЛЬНЫЕ ТИТРЫ") and about_src.contains("Сделано вместе") and about_src.contains("АРТЁМУ НА МОРОЖЕНОЕ")
+	about_ok = about_ok and pm.BRAND_CARD==Rect2(160,270,420,316) and pm.SITE_BOX==Rect2(194,510,352,48) and pm.ABOUT_LEFT.encloses(pm.BRAND_CARD) and is_equal_approx(pm.BRAND_CARD.get_center().x,pm.ABOUT_LEFT.get_center().x) and is_equal_approx(pm.SITE_BOX.get_center().x,pm.BRAND_CARD.get_center().x) and pm.BRAND_CARD.get_center().x==370.0
+	var site_ok: bool = pm.SITE_URL=="https://mamazanuda.ru" and pm.updater.valid_url(pm.SITE_URL) and not pm.updater.valid_url("http://mamazanuda.ru")
+	site_ok = site_ok and about_src.contains("DisplayServer.get_name()==\"headless\"") and about_src.contains("updater.valid_url(SITE_URL)") and about_src.contains("OS.shell_open(SITE_URL)")
+	if DisplayServer.get_name()=="headless":
+		site_ok = site_ok and not pm.open_site() and pm.site_status==""
+	pm.donate_url = ""
+	pm.press(pm.ABOUT_DONATE.get_center())
+	var modal_ok: bool = pm.screen==pm.Screen.ABOUT and pm.donate_open
+	pm.back()
+	modal_ok = modal_ok and pm.screen==pm.Screen.ABOUT and not pm.donate_open
+	pm.press(pm.ABOUT_ALBUM.get_center())
+	var about_album: bool = pm.screen==pm.Screen.ALBUM and pm.album.visible and pm.album.album_view==-1 and pm.album.scene_tex==null and not pm.show_wallet()
+	pm.press(pm.album.BACK_BOX.get_center())
+	await process_frame
+	var about_return: bool = pm.screen==pm.Screen.ABOUT and pm.album.scene_tex==null
+	check(about_ok and site_ok and modal_ok and about_album and about_return,"v2.4.0 ABOUT has logo, https-only site guard, donate modal, album/final credits and no wallet")
+
+	pm.press(pm.ABOUT_CREDITS.get_center())
+	var credits_ok: bool = pm.credits!=null and pm.credits.TEXT[5]=="Сделано вместе"
+	pm.back()
+	check(credits_ok and pm.screen==pm.Screen.CREATOR,"v2.4.0 ABOUT final credits launch the scroll and return to creator")
+
+	var unlock_blank: Dictionary = pm.save.blank()
+	var unlock_early: bool = pm.ALBUM_SCRIPT.unlocked_count(unlock_blank)==0
+	unlock_blank.prologue_seen = true
+	unlock_early = unlock_early and pm.ALBUM_SCRIPT.unlocked_count(unlock_blank)==6
+	var unlock_star: Dictionary = pm.save.blank()
+	unlock_star.stage_stars[0] = 1
+	unlock_early = unlock_early and pm.ALBUM_SCRIPT.unlocked_count(unlock_star)==6
+	var unlock_seen: Dictionary = pm.save.blank()
+	unlock_seen.prologue_seen = true
+	unlock_seen.seasons_seen_mask = 2
+	unlock_early = unlock_early and pm.ALBUM_SCRIPT.unlocked_count(unlock_seen)==7 and pm.ALBUM_SCRIPT.unlocked(unlock_seen,6) and not pm.ALBUM_SCRIPT.unlocked(unlock_seen,7)
+	unlock_seen.seasons_seen_mask = 4
+	unlock_early = unlock_early and pm.ALBUM_SCRIPT.unlocked_count(unlock_seen)==7 and pm.ALBUM_SCRIPT.unlocked(unlock_seen,7) and not pm.ALBUM_SCRIPT.unlocked(unlock_seen,6)
+	unlock_seen.seasons_seen_mask = 8
+	unlock_early = unlock_early and pm.ALBUM_SCRIPT.unlocked_count(unlock_seen)==7 and pm.ALBUM_SCRIPT.unlocked(unlock_seen,8)
+	var unlock_late: Dictionary = pm.save.blank()
+	unlock_late.stage_stars[5] = 1
+	var unlock_late_ok: bool = pm.ALBUM_SCRIPT.unlocked_count(unlock_late)==7
+	unlock_late.stage_stars[11] = 1
+	unlock_late_ok = unlock_late_ok and pm.ALBUM_SCRIPT.unlocked_count(unlock_late)==8
+	unlock_late.stage_stars[17] = 1
+	unlock_late_ok = unlock_late_ok and pm.ALBUM_SCRIPT.unlocked_count(unlock_late)==9
+	unlock_late.stage_stars[29] = 1
+	unlock_late_ok = unlock_late_ok and pm.ALBUM_SCRIPT.unlocked_count(unlock_late)==10
+	var unlock_boss: Dictionary = pm.save.blank()
+	unlock_boss.prologue_seen = true
+	unlock_boss.seasons_seen_mask = 14
+	unlock_boss.stage_stars[29] = 1
+	check(unlock_early and unlock_late_ok and pm.ALBUM_SCRIPT.unlocked_count(unlock_boss)==10,"v2.4.0 Album unlocks six story cards, season scenes and the finale by exact progress rules")
+
+	pm.save.data = pm.save.blank()
+	pm.save.data.prologue_seen = true
+	pm.show_screen(pm.Screen.CREATOR)
+	pm.press(pm.ALBUM_BOX.get_center())
+	var album = pm.album
+	var album_grid: bool = pm.screen==pm.Screen.ALBUM and album.TITLES.size()==10 and album.CAPTIONS.size()==10 and album.SCENES.size()==10 and album.album_view==-1 and album.scene_tex==null and not pm.show_wallet()
+	pm.press(album.card_box(0).get_center())
+	var view_ok: bool = album.album_view==0 and album.scene_tex!=null and album.scene_tex.resource_path.ends_with("scene_01_base_hub.webp")
+	pm.press(album.NEXT_BOX.get_center())
+	view_ok = view_ok and album.album_view==1 and album.scene_tex!=null and album.scene_tex.resource_path.ends_with("scene_09_prologue_irina.webp")
+	pm.press(album.PREV_BOX.get_center())
+	view_ok = view_ok and album.album_view==0 and album.scene_tex.resource_path.ends_with("scene_01_base_hub.webp")
+	pm.press(Vector2(640,360))
+	var hide_ok: bool = album.ui_hidden and album.album_view==0
+	pm.press(Vector2(640,360))
+	hide_ok = hide_ok and not album.ui_hidden and album.album_view==0
+	pm.press(album.CLOSE_BOX.get_center())
+	var closed_ok: bool = album.album_view==-1 and album.scene_tex==null
+	pm.save.data = pm.save.blank()
+	pm.save.data.prologue_seen = true
+	album.open_view(5)
+	pm.press(album.NEXT_BOX.get_center())
+	var wrap_ok: bool = album.album_view==0 and album.scene_tex.resource_path.ends_with("scene_01_base_hub.webp")
+	pm.save.data = pm.save.blank()
+	pm.save.data.prologue_seen = true
+	pm.save.data.seasons_seen_mask = 14
+	pm.save.data.stage_stars[29] = 1
+	album.open_view(9)
+	var all_open: bool = album.album_view==9 and album.scene_tex.resource_path.ends_with("scene_08_finale_tea.webp")
+	pm.press(album.CLOSE_BOX.get_center())
+	pm.press(album.BACK_BOX.get_center())
+	await process_frame
+	var exit_ok: bool = pm.screen==pm.Screen.CREATOR and album.scene_tex==null and pm.album.album_view==-1
+	check(album_grid and view_ok and hide_ok and closed_ok and wrap_ok and all_open and exit_ok,"v2.4.0 Album shows ten cards, opens one texture at a time, arrows skip locked, tap hides UI and exit unloads the texture")
+
+	var df := fixture_dir.path_join("v240albumdrift")
+	clear_dir(df)
+	DirAccess.make_dir_recursive_absolute(df)
+	var dm: Node2D = load("res://menu.tscn").instantiate()
+	dm.save = SaveManager.new(df)
+	root.add_child(dm)
+	await process_frame
+	dm.save.data = dm.save.blank()
+	dm.save.data.prologue_seen = true
+	dm.show_screen(dm.Screen.ALBUM)
+	dm.album.open_view(0)
+	var album_mem := OS.get_static_memory_usage()
+	var album_objects := int(Performance.get_monitor(Performance.OBJECT_COUNT))
+	for i: int in 1200:
+		dm._process(1.0/60.0)
+	var album_drift: int = OS.get_static_memory_usage()-album_mem
+	var album_obj_delta: int = int(Performance.get_monitor(Performance.OBJECT_COUNT))-album_objects
+	check(album_drift==0 and album_obj_delta==0 and OS.get_static_memory_usage()<130*1024*1024,"v2.4.0 Album keeps zero bytes/objects and stays below 130 MB static memory")
+	dm.free()
+	clear_dir(df)
+
+	var rack := SoundRack.new()
+	root.add_child(rack)
+	rack.play_cue(ArenaPowers.Sound.FANFARE,1.25)
+	var sfx_ok: bool = rack.last_cue==ArenaPowers.Sound.FANFARE and is_equal_approx(rack.last_pitch,1.25) and rack.voices.size()==12 and rack.played==1
+	sfx_ok = sfx_ok and absf(SoundRack.CUES[ArenaPowers.Sound.FANFARE].get_length()-2.0)<0.03
+	sfx_ok = sfx_ok and absf(SoundRack.CUES[ArenaPowers.Sound.STAR_POP].get_length()-0.35)<0.03
+	sfx_ok = sfx_ok and absf(SoundRack.CUES[ArenaPowers.Sound.FIREWORK].get_length()-0.75)<0.03
+	sfx_ok = sfx_ok and absf(SoundRack.CUES[ArenaPowers.Sound.LEVEL_UP].get_length()-0.55)<0.03
+	sfx_ok = sfx_ok and absf(SoundRack.CUES[ArenaPowers.Sound.CHEST_OPEN].get_length()-0.65)<0.03
+	sfx_ok = sfx_ok and absf(SoundRack.CUES[ArenaPowers.Sound.BOSS_WARN].get_length()-0.90)<0.03
+	rack.consume((1<<ArenaPowers.Sound.OVERDRIVE)|(1<<ArenaPowers.Sound.GEM),1,1.13)
+	sfx_ok = sfx_ok and rack.last_cue==ArenaPowers.Sound.OVERDRIVE and is_equal_approx(rack.last_pitch,1.13)
+	sfx_ok = sfx_ok and FileAccess.get_file_as_string("res://src/arena.gd").contains("clampf(0.98 + (sim.overdrive - 1) * 0.05, 0.98, 1.22)")
+	rack.free()
+	check(sfx_ok,"v2.4.0 six new WAV cues have expected lengths, pitch-safe play_cue and overdrive pitch")
+
+	var lv := Simulation.new(240,0)
+	lv.actors = 1
+	lv.rebuild_hulls()
+	lv.trails[0].mass = 64
+	lv.crystal.put(lv.trails[0].body[0])
+	lv.sound_mask = 0
+	lv.step(Vector2.RIGHT,false)
+	var level_up_ok: bool = lv.trails[0].level==2 and (lv.sound_mask & (1<<ArenaPowers.Sound.LEVEL_UP))!=0
+	var bsim := Simulation.new(241,0,4,4)
+	var bm: Mission = bsim.mission
+	bsim.trails[0].body[0] = ArenaPowers.CENTER
+	bm.phase = Mission.Phase.SIREN
+	bm.siren = 1
+	bsim.sound_mask = 0
+	bm.update(bsim)
+	var boss_ok: bool = bm.phase==Mission.Phase.FIGHT and (bsim.sound_mask & (1<<ArenaPowers.Sound.BOSS_WARN))!=0
+	check(level_up_ok and boss_ok,"v2.4.0 level growth emits LEVEL_UP sparks and siren-to-fight emits BOSS_WARN")
+
+	var cf := fixture_dir.path_join("v240chest")
+	clear_dir(cf)
+	DirAccess.make_dir_recursive_absolute(cf)
+	var cm: Node2D = load("res://menu.tscn").instantiate()
+	cm.save = SaveManager.new(cf)
+	root.add_child(cm)
+	await process_frame
+	cm.save.data = cm.save.blank()
+	cm.save.data.prologue_seen = true
+	cm.save.data.coins = 1000
+	cm.save.data.gold_chests = 1
+	var rare_chest: bool = cm.open_chest(false,95) and cm.sound.last_cue==ArenaPowers.Sound.CHEST_OPEN and int(cm.save.data.inventory[cm.reveal].rarity)==1 and not cm.firework_active
+	var rare_jingle: bool = cm.music.jingle_voice==-1
+	var epic_chest: bool = cm.open_chest(true,60) and cm.sound.last_cue==ArenaPowers.Sound.CHEST_OPEN and int(cm.save.data.inventory[cm.reveal].rarity)==2 and cm.firework_active and cm.firework_total==3
+	epic_chest = epic_chest and cm.music.jingle_voice==MusicRack.Track.JINGLE_CHEST and cm.music.jingle_duck and not cm.music.voices[MusicRack.Track.JINGLE_CHEST].stream.loop and cm.music.levels[MusicRack.Track.JINGLE_CHEST]==1.0
+	cm._process(0.01)
+	epic_chest = epic_chest and cm.sound.last_cue==ArenaPowers.Sound.FIREWORK and cm.fx_ttl[0]>0.0
+	cm.close_chest()
+	epic_chest = epic_chest and cm.music.jingle_voice==-1 and not cm.music.jingle_duck and cm.music.levels[MusicRack.Track.JINGLE_CHEST]==0.0
+	cm.save.data.gold_chests = 1
+	cm.open_chest(true,60)
+	cm.show_screen(cm.Screen.HOME)
+	epic_chest = epic_chest and cm.music.jingle_voice==-1 and not cm.music.jingle_duck and cm.music.current==MusicRack.Track.HUB
+	check(rare_chest and rare_jingle and epic_chest,"v2.4.0 chest opens with CHEST_OPEN and epic loot schedules three fireworks bursts")
+	cm.free()
+	clear_dir(cf)
+
+	var vf := fixture_dir.path_join("v240victory")
+	clear_dir(vf)
+	DirAccess.make_dir_recursive_absolute(vf)
+	var vm: Node2D = load("res://menu.tscn").instantiate()
+	vm.save = SaveManager.new(vf)
+	root.add_child(vm)
+	await process_frame
+	vm.save.data = vm.save.blank()
+	vm.save.data.prologue_seen = true
+	vm.sector = 0
+	vm.stage = 0
+	vm.music.select(MusicRack.Track.JUNGLE)
+	vm.music._process(0.5)
+	vm.payout = {"stars":1}
+	vm.show_screen(vm.Screen.VICTORY)
+	var victory_ok: bool = vm.music.current==MusicRack.Track.JINGLE_WIN and vm.music.levels[MusicRack.Track.JUNGLE]==0.0 and vm.music.levels[MusicRack.Track.JINGLE_WIN]==1.0 and is_equal_approx(vm.music.fade,1.0) and not vm.music.hold and vm.sound.last_cue!=ArenaPowers.Sound.FANFARE and vm.star_parade_active and vm.star_got==1 and not vm.firework_active
+	vm._process(0.34)
+	victory_ok = victory_ok and vm.sound.last_cue!=ArenaPowers.Sound.STAR_POP and vm.music.current==MusicRack.Track.JINGLE_WIN
+	vm._process(0.02)
+	victory_ok = victory_ok and vm.sound.last_cue==ArenaPowers.Sound.STAR_POP and is_equal_approx(vm.sound.last_pitch,1.0)
+	vm._process(1.5)
+	victory_ok = victory_ok and vm.music.current==MusicRack.Track.JINGLE_WIN
+	vm.payout = {"stars":3}
+	vm.show_screen(vm.Screen.VICTORY)
+	var three_ok: bool = vm.star_parade_active and vm.star_got==3 and vm.firework_active and vm.firework_total==4
+	vm.stop_fireworks()
+	vm._process(0.35)
+	three_ok = three_ok and vm.sound.last_cue==ArenaPowers.Sound.STAR_POP and is_equal_approx(vm.sound.last_pitch,1.0)
+	vm._process(0.35)
+	three_ok = three_ok and vm.sound.last_cue==ArenaPowers.Sound.STAR_POP and is_equal_approx(vm.sound.last_pitch,1.15)
+	vm._process(0.35)
+	three_ok = three_ok and vm.sound.last_cue==ArenaPowers.Sound.STAR_POP and is_equal_approx(vm.sound.last_pitch,1.32)
+	vm._process(0.17)
+	three_ok = three_ok and vm.star_icons[2].scale.x>1.1
+	vm._process(0.40)
+	three_ok = three_ok and not vm.star_parade_active and is_equal_approx(vm.star_icons[2].scale.x,1.0)
+	check(victory_ok and three_ok,"v2.4.1 Victory cuts battle music instantly, plays JINGLE_WIN without FANFARE and pops one to three stars at 0.35 s with rising pitch")
+
+	vm.stage = 5
+	vm.payout = {"stars":1}
+	vm.music.select(MusicRack.Track.BOSS)
+	vm.music._process(0.5)
+	vm.show_screen(vm.Screen.VICTORY)
+	var boss_jingle: bool = vm.music.current==MusicRack.Track.JINGLE_BOSS and vm.music.levels[MusicRack.Track.BOSS]==0.0 and vm.music.levels[MusicRack.Track.JINGLE_BOSS]==1.0
+	vm.stage = 0
+	vm.payout = {"dead":true}
+	vm.show_screen(vm.Screen.RETRY)
+	boss_jingle = boss_jingle and vm.music.current==MusicRack.Track.FAIL and vm.music.levels[MusicRack.Track.FAIL]==1.0 and not vm.music.voices[MusicRack.Track.FAIL].stream.loop
+	vm.show_screen(vm.Screen.RESULTS)
+	boss_jingle = boss_jingle and vm.music.current==MusicRack.Track.FAIL and vm.music.levels[MusicRack.Track.FAIL]==1.0
+	vm.payout = {"dead":false}
+	vm.show_screen(vm.Screen.RESULTS)
+	boss_jingle = boss_jingle and vm.music.current==MusicRack.Track.JINGLE_ARENA and vm.music.levels[MusicRack.Track.JINGLE_ARENA]==1.0 and vm.music.levels[MusicRack.Track.FAIL]==0.0
+	check(boss_jingle,"v2.4.1 boss Victory, Retry and lost Arena use their one-shots while a live Arena exit uses jingle_fail")
+
+	vm.show_screen(vm.Screen.FINAL)
+	check(vm.firework_active and vm.firework_total==4 and vm.music.current==MusicRack.Track.CREDITS,"v2.4.0 Final starts four fireworks bursts with credits music")
+	vm.free()
+	clear_dir(vf)
+
+	var ff := fixture_dir.path_join("v240fireworks")
+	clear_dir(ff)
+	DirAccess.make_dir_recursive_absolute(ff)
+	var fm: Node2D = load("res://menu.tscn").instantiate()
+	fm.save = SaveManager.new(ff)
+	root.add_child(fm)
+	await process_frame
+	fm.save.data = fm.save.blank()
+	fm.save.data.prologue_seen = true
+	fm.sector = 0
+	fm.stage = 0
+	fm.payout = {"stars":3}
+	fm.show_screen(fm.Screen.VICTORY)
+	fm._process(0.02)
+	var fx_mem := OS.get_static_memory_usage()
+	var fx_objects := int(Performance.get_monitor(Performance.OBJECT_COUNT))
+	var fx_drift := 0
+	for i: int in 1200:
+		fm._process(1.0/60.0)
+		fx_drift = maxi(fx_drift,absi(OS.get_static_memory_usage()-fx_mem))
+	var fx_net: int = OS.get_static_memory_usage()-fx_mem
+	var fx_obj_delta: int = int(Performance.get_monitor(Performance.OBJECT_COUNT))-fx_objects
+	check(fx_drift==0 and fx_net==0 and fx_obj_delta==0,"v2.4.0 star parade and 60-particle firework pool keep zero bytes and objects over 1200 ticks")
+	fm.free()
+	clear_dir(ff)
+
+	var pack_src := FileAccess.get_file_as_string("res://tools/package_android.py")
+	var flow_src := FileAccess.get_file_as_string("res://.github/workflows/build-android.yml")
+	var pack_ok: bool = pack_src.contains("DinoQuantum-v2.4.3-github.apk") and pack_src.contains("DinoQuantum-v2.4.3-rustore.apk") and pack_src.contains("DinoQuantum-v2.4.3.apk") and pack_src.contains("VERSION = \"2.4.3\"") and pack_src.contains("CODE = 19") and pack_src.contains("f\"versionCode='{CODE}'\"") and pack_src.contains("f\"versionName='{VERSION}'\"")
+	pack_ok = pack_ok and pack_src.contains("scene_09_prologue_irina") and pack_src.contains("scene_10_prologue_alarm") and pack_src.contains("mamazanuda_logo") and pack_src.contains("webp_present != 20") and pack_src.contains("ogg_present != 15") and pack_src.contains("jingle_victory") and pack_src.contains("jingle_fail") and pack_src.contains("!=24") and pack_src.contains("150_000_000") and pack_src.contains("store_channel") and pack_src.contains("manifest_url") and pack_src.contains("donate_url") and pack_src.contains("https://mamazanuda.ru/dino-snake/")
+	pack_ok = pack_ok and flow_src.contains("v2.4.3") and flow_src.contains("DinoQuantum-v2.4.3")
+	check(pack_ok,"v2.4.3 packaging checks 20 WebP, 15 OGG, 24 WAV, signed version 19, three profile names, live donate URL and safe endpoints")
+	pm.free()
+	clear_dir(folder)
+
+func duel(seed_value: int, hero_level: int, bot_level: int, profile: BonusProfile = null) -> Simulation:
+	var s := Simulation.new(seed_value,0,0,0,profile)
+	s.actors = 2
+	var a := s.trails[0]
+	var b := s.trails[1]
+	a.grace = 0
+	a.mass = Trail.THRESHOLD[hero_level-1]
+	b.reset(Simulation.CENTER+Vector2(600,0),PI,15)
+	b.mass = Trail.THRESHOLD[bot_level-1]
+	b.grace = 0
+	b.tail_grace = 0
+	return s
+
+func v241_checks() -> void:
+	var p := Simulation.CENTER
+	# Игрок Ур.3 съедает в лоб зелёного Ур.2 (разница +1) без потери сердца.
+	var s := duel(2411,3,2)
+	s.hulls.clear()
+	s.hulls.insert(Trail.CAP+0,p)
+	s.resolve()
+	var eat_ok: bool = s.head_eats==1 and s.kills==1 and s.crashes==0 and s.hitstop_req==3 and s.mega_charge==12 and s.trails[0].mass>Trail.THRESHOLD[2]
+	check(eat_ok,"v2.4.1 hero level 3 eats a level 2 green enemy head-on at gap 1 without losing a heart")
+	# Мелкий Ур.2, сам наехавший на голову игрока Ур.3, погибает сам.
+	s = duel(2412,3,2)
+	s.trails[1].body[0] = p
+	s.hulls.clear()
+	s.hulls.insert(0,p)
+	s.resolve()
+	var small_ok: bool = s.kills==1 and s.crashes==0 and s.trails[0].mass==Trail.THRESHOLD[2] and not s.trails[0].hit
+	check(small_ok,"v2.4.1 a level 2 green enemy that rams the level 3 hero head dies itself and deals no damage")
+	# Равные Ур.3 против Ур.3 в лоб — честный упругий отскок обоих.
+	s = duel(2413,3,3)
+	s.trails[1].body[0] = p+Vector2(10,0)
+	s.hulls.clear()
+	s.hulls.insert(Trail.CAP+0,p)
+	s.resolve()
+	var bounce_ok: bool = s.kills==0 and s.crashes==0 and s.head_eats==0 and s.tail_cuts==0 and s.rebound==18 and s.trails[1].escape_ticks==16 and s.trails[1].angle==0.0 and (s.sound_mask&(1<<ArenaPowers.Sound.SHATTER))!=0 and not s.trails[0].hit
+	check(bounce_ok,"v2.4.1 equal level head-on collision is an elastic bounce: nobody dies, STATTER sounds and both turn away")
+	# Равный враг, врезавшийся в хвост игрока (seg >= 2), погибает.
+	s = duel(2414,3,3)
+	s.hulls.clear()
+	s.hulls.insert(2,s.trails[1].body[0])
+	s.resolve()
+	check(s.kills==1 and s.crashes==0 and not s.trails[0].hit and s.head_eats==0,"v2.4.1 an equal level enemy ramming the hero tail (seg 2) dies while the hero stays safe")
+	# Легендарный Клинок съедает в лоб равного.
+	s = duel(2415,3,3,legendary())
+	s.hulls.clear()
+	s.hulls.insert(Trail.CAP+0,p)
+	s.resolve()
+	var legend_eat: bool = s.head_eats==1 and s.kills==1 and s.crashes==0 and s.trails[0].mass>Trail.THRESHOLD[2]
+	check(legend_eat,"v2.4.1 legendary Quantum Blade (gap 0) eats an equal level enemy head-on")
+	# Легендарный Клинок пробивает лобовой щит Щитоносца того же уровня.
+	s = duel(2416,3,3,legendary())
+	s.trails[1].enemy_class = Trail.EnemyClass.SHIELDED
+	s.trails[1].body[0] = p+Vector2(6,0)
+	s.hulls.clear()
+	s.hulls.insert(Trail.CAP+0,p)
+	s.resolve()
+	check(s.kills==1 and s.crashes==0 and s.hitstop_req==3 and (s.sound_mask&(1<<ArenaPowers.Sound.SHATTER))!=0 and s.rebound==0,"v2.4.1 legendary blade breaks a same-level SHIELDED front shield with hitstop and SHATTER")
+	# Мега-Сила тоже пробивает щит Щитоносца.
+	s = duel(2417,2,4)
+	s.mega_ticks = 10
+	s.trails[1].enemy_class = Trail.EnemyClass.SHIELDED
+	s.hulls.clear()
+	s.hulls.insert(Trail.CAP+0,p)
+	s.resolve()
+	check(s.kills==1 and s.crashes==0 and s.hitstop_req==3 and (s.sound_mask&(1<<ArenaPowers.Sound.SHATTER))!=0,"v2.4.1 Mega Power breaks a SHIELDED front shield with hitstop and SHATTER")
+	# Обычный Щитоносец того же уровня отбрасывает игрока без урона.
+	s = duel(2418,3,3)
+	s.trails[1].enemy_class = Trail.EnemyClass.SHIELDED
+	s.hulls.clear()
+	s.hulls.insert(Trail.CAP+0,p)
+	s.resolve()
+	check(s.kills==0 and s.crashes==0 and s.rebound==18 and not s.trails[0].hit and (s.sound_mask&(1<<ArenaPowers.Sound.SHATTER))!=0,"v2.4.1 ordinary SHIELDED of equal level deflects the hero without damage and sounds SHATTER")
+	# Крупный Щитоносец наносит урон мелкому игроку.
+	s = duel(2419,2,3)
+	s.trails[1].enemy_class = Trail.EnemyClass.SHIELDED
+	s.hulls.clear()
+	s.hulls.insert(Trail.CAP+0,p)
+	s.resolve()
+	check(s.kills==0 and s.crashes==1 and (s.sound_mask&(1<<ArenaPowers.Sound.SHATTER))!=0,"v2.4.1 higher level SHIELDED deflects and damages a smaller hero")
+	# Щитоносец таранит игрока спереди: равного или мелкого отбрасывает без урона.
+	s = duel(2420,4,3)
+	s.trails[1].enemy_class = Trail.EnemyClass.SHIELDED
+	var ram_pos: Vector2 = s.trails[1].body[0]
+	s.hulls.clear()
+	s.hulls.insert(2,ram_pos)
+	s.resolve()
+	var ram_ok: bool = s.trails[1].escape_ticks==16 and s.crashes==0 and s.kills==0 and s.trails[1].body[0]==ram_pos and (s.sound_mask&(1<<ArenaPowers.Sound.SHATTER))!=0
+	check(ram_ok,"v2.4.1 a SHIELDED enemy ramming the hero front bounces away with escape ticks when the hero is equal or larger")
+	# Крупный Щитоносец таранит мелкого игрока — урон.
+	s = duel(2421,2,3)
+	s.trails[1].enemy_class = Trail.EnemyClass.SHIELDED
+	s.hulls.clear()
+	s.hulls.insert(2,s.trails[1].body[0])
+	s.resolve()
+	check(s.crashes==1 and s.kills==0,"v2.4.1 a higher level SHIELDED ramming the smaller hero front deals damage")
+	# Срез хвоста мелкого врага на seg 9 без гибели и безопасный проход при tail_grace.
+	s = duel(2422,4,2)
+	s.hulls.clear()
+	s.hulls.insert(Trail.CAP+9,p)
+	s.resolve()
+	var cut_ok: bool = s.tail_cuts==1 and s.kills==0 and s.crashes==0 and s.trails[1].tail_grace==0.7 and s.mega_charge==8 and s.trails[1].count==9
+	s = duel(2423,4,2)
+	s.trails[1].tail_grace = 0.7
+	s.hulls.clear()
+	s.hulls.insert(Trail.CAP+9,p)
+	s.resolve()
+	var safe_ok: bool = s.tail_cuts==0 and s.kills==0 and s.crashes==0 and not s.trails[0].hit and s.trails[1].tail_grace==0.7
+	check(cut_ok and safe_ok,"v2.4.1 cutting a smaller tail at seg 9 spares the enemy, while tail grace gives a safe pass without damage")
+	# Профиль по умолчанию gap 1, эпический Клинок gap 1, легендарный gap 0 и новые тексты.
+	var work_src := FileAccess.get_file_as_string("res://src/workshop.gd")
+	var texts_ok: bool = PROFILE.new().gap==1 and kit([2],2).gap==1 and kit([2],3).gap==0 and kit([]).gap==1
+	texts_ok = texts_ok and GearCatalog.detail({"id":2,"rarity":3,"level":5}).contains("ест равных в лоб") and GearCatalog.detail({"id":2,"rarity":2,"level":5}).contains("в лоб +1") and not GearCatalog.detail({"id":2,"rarity":2,"level":5}).contains("ест равных")
+	texts_ok = texts_ok and work_src.contains("На легенде ест равных") and not work_src.contains("На легенде ест при +1")
+	var tips: Array = preload("res://src/screen.gd").TIPS[0]
+	texts_ok = texts_ok and tips[1]=="Выше уровнем — ешь в лоб или режь хвост!" and tips[2]=="Равного подрежь хвостом. Клинок ест даже равных."
+	check(texts_ok,"v2.4.1 gap is 1 by default and 0 for the legendary blade, with updated guide and workshop texts")
+	# Пятнадцать OGG: строгие флаги цикла, мгновенный обрыв и оверлейный джингл сундука.
+	var mr := MusicRack.new()
+	root.add_child(mr)
+	await process_frame
+	var loops_ok: bool = mr.voices.size()==15 and mr.TRACK_PATHS.size()==15 and mr.ONE_SHOT.size()==5 and mr.loaded_count()==0
+	for voice: AudioStreamPlayer in mr.voices:
+		loops_ok = loops_ok and voice.stream==null
+	for idx: int in mr.voices.size():
+		var v := mr.voices[idx]
+		var stream: AudioStreamOggVorbis = mr.track_stream(idx)
+		loops_ok = loops_ok and stream!=null and v.stream==stream and stream.loop==(idx not in MusicRack.ONE_SHOT) and stream.get_length()>1.0 and v.bus==&"Music"
+	loops_ok = loops_ok and mr.loaded_count()==15
+	mr.select(MusicRack.Track.JUNGLE)
+	mr._process(0.5)
+	var battle_full: bool = is_equal_approx(mr.levels[MusicRack.Track.JUNGLE],1.0)
+	mr.select(MusicRack.Track.JINGLE_WIN,true)
+	var instant_ok: bool = mr.current==MusicRack.Track.JINGLE_WIN and mr.levels[MusicRack.Track.JUNGLE]==0.0 and mr.levels[MusicRack.Track.JINGLE_WIN]==1.0 and is_equal_approx(mr.fade,1.0) and mr.voices[MusicRack.Track.JUNGLE].volume_db==-80
+	mr.select(MusicRack.Track.JINGLE_WIN,true)
+	instant_ok = instant_ok and mr.current==MusicRack.Track.JINGLE_WIN and mr.levels[MusicRack.Track.JINGLE_WIN]==1.0 and mr.voices[MusicRack.Track.JINGLE_WIN].stream.loop==false
+	mr.select(MusicRack.Track.HUB)
+	mr._process(0.5)
+	mr.play_jingle(MusicRack.Track.JINGLE_CHEST)
+	var overlay_ok: bool = mr.current==MusicRack.Track.HUB and mr.jingle_voice==MusicRack.Track.JINGLE_CHEST and mr.jingle_duck and not mr.voices[MusicRack.Track.JINGLE_CHEST].stream.loop and mr.levels[MusicRack.Track.JINGLE_CHEST]==1.0 and is_equal_approx(mr.levels[MusicRack.Track.HUB],1.0)
+	mr._process(0.3)
+	overlay_ok = overlay_ok and is_equal_approx(mr.fade,0.25)
+	mr.stop_jingle()
+	overlay_ok = overlay_ok and mr.jingle_voice==-1 and not mr.jingle_duck and mr.levels[MusicRack.Track.JINGLE_CHEST]==0.0
+	mr._process(0.30)
+	overlay_ok = overlay_ok and mr.fade>0.9 and mr.current==MusicRack.Track.HUB
+	check(loops_ok and battle_full and instant_ok and overlay_ok,"v2.4.1 fifteen OGG with strict loop flags, instant one-shot cut, restart and ducked chest overlay")
+	mr.free()
+
+func water_pixel(img: Image, x: float, y: float) -> bool:
+	var ix: int = clampi(roundi(x),0,img.get_width()-1)
+	var iy: int = clampi(floori(y),0,img.get_height()-1)
+	var c := img.get_pixel(ix,iy)
+	var hue: float = c.h*360.0
+	var cyan: bool = hue>=165.0 and hue<=215.0 and c.s<=0.68 and c.v>=0.45 and c.b>=c.r+0.03 and c.g>=c.r+0.015
+	var foam: bool = c.v>=0.78 and c.s<=0.28 and c.b>=c.r-0.03
+	return cyan or foam
+
+func v242_checks() -> void:
+	var img := Image.new()
+	var img_ok: bool = img.load_webp_from_buffer(FileAccess.get_file_as_bytes("res://assets/scenes/scene_01_base_hub.webp"))==OK
+	var a_ok: bool = img_ok and img.get_size()==Vector2i(1280,720)
+	a_ok = a_ok and BaseHub.WATERFALL_A_TOP==Vector2(140,169) and BaseHub.WATERFALL_A_BOTTOM==Vector2(140,232) and BaseHub.WATERFALL_A_SPREAD==1.5
+	for i: int in 8:
+		var ax: float = BaseHub.WATERFALL_A_TOP.x+(float(i)-3.5)*BaseHub.WATERFALL_A_SPREAD
+		a_ok = a_ok and water_pixel(img,ax,BaseHub.WATERFALL_A_TOP.y-4.5) and water_pixel(img,ax,BaseHub.WATERFALL_A_TOP.y-3.0)
+	for i: int in 3:
+		var sx: float = BaseHub.WATERFALL_A_BOTTOM.x+(i-1)*6.0
+		a_ok = a_ok and water_pixel(img,sx,BaseHub.WATERFALL_A_BOTTOM.y+2.0+7.0)
+	check(a_ok,"v2.4.2 big waterfall A: all 8 highlights start inside real water and the foam stays in the pool")
+	var b_ok: bool = img_ok and BaseHub.WATERFALL_B_TOP==Vector2(243,179) and BaseHub.WATERFALL_B_BOTTOM==Vector2(243,208) and BaseHub.WATERFALL_B_SPREAD==1.5
+	for i: int in 4:
+		var bx: float = BaseHub.WATERFALL_B_TOP.x+(float(i)-1.5)*BaseHub.WATERFALL_B_SPREAD
+		b_ok = b_ok and water_pixel(img,bx,BaseHub.WATERFALL_B_TOP.y-3.5) and water_pixel(img,bx,BaseHub.WATERFALL_B_TOP.y-2.0)
+		b_ok = b_ok and water_pixel(img,bx,BaseHub.WATERFALL_B_BOTTOM.y) and water_pixel(img,bx,BaseHub.WATERFALL_B_BOTTOM.y+3.0)
+	var b_lowest: float = BaseHub.WATERFALL_B_BOTTOM.y+2.0+0.8+(3.5+1.2)
+	b_ok = b_ok and b_lowest<=216.5 and b_lowest<232.0-15.0
+	check(b_ok,"v2.4.2 small waterfall B: highlights start in water and the lowest foam stays 16 px above the bridge")
+
+	var screen_src := FileAccess.get_file_as_string("res://src/screen.gd")
+	var p0: int = screen_src.find("func panel(")
+	var p1: int = screen_src.find("func line(",p0)
+	var panel_src: String = screen_src.substr(p0,maxi(0,p1-p0))
+	var panel_ok: bool = screen_src.count("StyleBoxFlat.new()")==1 and screen_src.contains("var _panel_box := StyleBoxFlat.new()") and panel_src.contains("_panel_box.bg_color = color") and panel_src.contains("_panel_box.border_color = outline") and panel_src.contains("_panel_box.set_corner_radius_all(radius)") and panel_src.contains("_panel_box.set_border_width_all(2)") and panel_src.contains("_panel_box.shadow_color = PANEL_SHADOW") and panel_src.contains("_panel_box.shadow_size = 8") and panel_src.contains("draw_style_box(_panel_box,r)") and not panel_src.contains("StyleBoxFlat.new()")
+	check(panel_ok,"v2.4.2 Screen.panel reuses one preallocated StyleBoxFlat with zero per-call allocations")
+
+	var up := preload("res://src/update_manager.gd").new()
+	root.add_child(up)
+	var donate_url := str(ProjectSettings.get_setting("release/donate_url",""))
+	var donate_ok: bool = donate_url=="https://mamazanuda.ru/dino-snake/" and up.valid_url(donate_url)
+	donate_ok = donate_ok and up.valid_url("https://mamazanuda.ru/dino-snake/") and not up.valid_url("http://mamazanuda.ru/dino-snake/") and not up.valid_url("https://user@mamazanuda.ru/dino-snake/") and not up.valid_url("https://mamazanuda.ru/dino-snake/#top")
+	var creator_src := FileAccess.get_file_as_string("res://src/creator_screen.gd")
+	donate_ok = donate_ok and creator_src.contains("if updater.valid_url(donate_url):") and creator_src.contains("button(DONATE_GO,\"УГОСТИТЬ МОРОЖЕНЫМ ›\",GOLD,true,28)") and creator_src.contains("DisplayServer.get_name()==\"headless\"") and creator_src.contains("OS.shell_open(donate_url)")
+	up.free()
+	check(donate_ok,"v2.4.2 donate_url points to the live HTTPS page and the modal shows the ice-cream button with a headless guard")
+
+	var lazy := MusicRack.new()
+	root.add_child(lazy)
+	await process_frame
+	var lazy_start: bool = lazy.voices.size()==15 and lazy.TRACK_PATHS.size()==15 and lazy.ONE_SHOT.size()==5 and lazy.loaded_count()==0
+	for voice: AudioStreamPlayer in lazy.voices:
+		lazy_start = lazy_start and voice.stream==null
+	check(lazy_start,"v2.4.2 MusicRack creates 15 empty voices and loads none of the 15 OGG tracks at startup")
+	lazy.select(MusicRack.Track.JUNGLE)
+	var lazy_load: bool = lazy.loaded_count()==1 and lazy.current==MusicRack.Track.JUNGLE
+	for idx: int in lazy.TRACK_PATHS.size():
+		var stream: AudioStreamOggVorbis = lazy.track_stream(idx)
+		var voice := lazy.voices[idx]
+		lazy_load = lazy_load and stream!=null and voice.stream==stream and voice.bus==&"Music" and stream.get_length()>1.0 and stream.loop==(idx not in lazy.ONE_SHOT)
+	lazy_load = lazy_load and lazy.loaded_count()==15
+	check(lazy_load,"v2.4.2 MusicRack loads every track on demand and enforces loop=false for 5 one-shots and loop=true for 10 loops")
+	lazy.free()
+
+	var startup_dir := "user://qa_startup_"+str(Time.get_ticks_usec())
+	clear_dir(startup_dir)
+	DirAccess.make_dir_recursive_absolute(startup_dir)
+	var menu: Node2D = load("res://menu.tscn").instantiate()
+	menu.save = SaveManager.new(startup_dir)
+	root.add_child(menu)
+	await process_frame
+	var startup_ok: bool = menu.screen==menu.Screen.PROLOGUE and menu.card==0
+	startup_ok = startup_ok and menu.arena_scene==null and menu.music.loaded_count()==1 and menu.music.loaded_count()<15
+	startup_ok = startup_ok and not menu.base_hub.visible and not menu.base_hub.is_processing() and menu.base_hub.art==null
+	check(startup_ok,"v2.4.2 startup keeps arena.tscn unloaded, loads only START music and stops BaseHub in the prologue")
+	for i: int in 10:
+		await process_frame
+	var pro_mem: int = OS.get_static_memory_usage()
+	var pro_obj: int = int(Performance.get_monitor(Performance.OBJECT_COUNT))
+	var pro_ok: bool = true
+	for i: int in 120:
+		await process_frame
+		pro_ok = pro_ok and menu.ken_tween!=null and menu.ken_tween.is_valid()
+	var pro_bytes: int = OS.get_static_memory_usage()-pro_mem
+	var pro_objects: int = int(Performance.get_monitor(Performance.OBJECT_COUNT))-pro_obj
+	print("STARTUP PROLOGUE samples=120 net_bytes=",pro_bytes," objects=",pro_objects," zoom=",menu.ken_zoom)
+	check(pro_ok and pro_bytes==0 and pro_objects==0 and menu.ken_zoom>1.0,"v2.4.2 120 prologue frames with Ken Burns keep zero memory/object drift and reuse Screen.panel")
+	menu.show_screen(menu.Screen.HOME)
+	await process_frame
+	var home_ok: bool = menu.base_hub.visible and menu.base_hub.art!=null and menu.base_hub.is_processing()
+	home_ok = home_ok and menu.music.current==MusicRack.Track.HUB and menu.music.loaded_count()==2 and menu.music.loaded_count()<15
+	for i: int in 10:
+		await process_frame
+	var home_mem: int = OS.get_static_memory_usage()
+	var home_obj: int = int(Performance.get_monitor(Performance.OBJECT_COUNT))
+	for i: int in 120:
+		await process_frame
+	var home_bytes: int = OS.get_static_memory_usage()-home_mem
+	var home_objects: int = int(Performance.get_monitor(Performance.OBJECT_COUNT))-home_obj
+	print("STARTUP HOME samples=120 net_bytes=",home_bytes," objects=",home_objects)
+	check(home_ok and home_bytes==0 and home_objects==0,"v2.4.2 120 Home frames keep zero memory/object drift with active BaseHub and lazy music")
+	menu.show_screen(menu.Screen.ABOUT)
+	menu.donate_open = true
+	var donate_ui_ok: bool = menu.donate_url=="https://mamazanuda.ru/dino-snake/" and menu.updater.valid_url(menu.donate_url) and DisplayServer.get_name()=="headless" and not menu.open_donate() and menu.donate_status==""
+	menu.press(menu.DONATE_GO.get_center())
+	donate_ui_ok = donate_ui_ok and not menu.open_donate() and menu.donate_status=="" and menu.donate_open
+	menu.press(menu.DONATE_CLOSE.get_center())
+	menu.show_screen(menu.Screen.HOME)
+	menu.play(-1)
+	await process_frame
+	var lazy_arena: bool = menu.arena_scene!=null and menu.arena!=null and not menu.base_hub.is_processing()
+	menu.home()
+	await process_frame
+	lazy_arena = lazy_arena and menu.base_hub.is_processing()
+	check(lazy_arena,"v2.4.2 arena.tscn loads on the first play and BaseHub process stops outside Home")
+	check(donate_ui_ok,"v2.4.2 live donate modal opens with the ice-cream button and a safe headless guard")
+	menu.free()
+	clear_dir(startup_dir)
+
+func v243_checks() -> void:
+	# --- updater: GitHub CDN redirects, strict HTTPS, both distribution channels and release metadata ---
+	var original_channel: String = str(ProjectSettings.get_setting("release/store_channel",""))
+	var up_default := preload("res://src/update_manager.gd").new()
+	root.add_child(up_default)
+	var redirect_ok: bool = up_default.request.max_redirects==4 and up_default.request.timeout==4.0
+	redirect_ok = redirect_ok and up_default.valid_url("https://github.com/lbb4000-dotcom/dino-quantum-snake/releases/latest/download/version.json")
+	redirect_ok = redirect_ok and not up_default.valid_url("http://github.com/lbb4000-dotcom/dino-quantum-snake/releases/latest/download/version.json")
+	redirect_ok = redirect_ok and not up_default.valid_url("https://user:pass@github.com/lbb4000-dotcom/dino-quantum-snake/releases/latest/download/version.json")
+	redirect_ok = redirect_ok and not up_default.valid_url("https://github.com/lbb4000-dotcom/dino-quantum-snake/releases/latest/download/version.json#fragment")
+	redirect_ok = redirect_ok and not up_default.valid_url("https://github.com/lbb4000-dotcom/dino quantum snake")
+	check(redirect_ok and up_default.CODE==19 and up_default.VERSION=="2.4.3","v2.4.3 updater allows up to four redirects, keeps strict HTTPS validation, 4s timeout and reports 2.4.3 / 19")
+
+	ProjectSettings.set_setting("release/store_channel","rustore")
+	var up_rustore := preload("res://src/update_manager.gd").new()
+	var rustore_read: bool = up_rustore.store_channel=="rustore"
+	up_rustore.free()
+	ProjectSettings.set_setting("release/store_channel",original_channel)
+	check(original_channel=="github" and up_default.store_channel=="github" and rustore_read,"v2.4.3 store_channel reads the default github setting and the rustore setting from release/store_channel")
+	up_default.free()
+
+	var preset_src := FileAccess.get_file_as_string("res://export_presets.cfg")
+	var pack_src := FileAccess.get_file_as_string("res://tools/package_android.py")
+	var flow_src := FileAccess.get_file_as_string("res://.github/workflows/build-android.yml")
+	var build_src := FileAccess.get_file_as_string("res://tools/build.ps1")
+	var version_ok: bool = str(ProjectSettings.get_setting("application/config/version"))=="2.4.3" and ProjectSettings.get_setting("release/store_channel")=="github"
+	version_ok = version_ok and preset_src.contains("version/code=19") and preset_src.contains("version/name=\"2.4.3\"")
+	version_ok = version_ok and pack_src.contains("VERSION = \"2.4.3\"") and pack_src.contains("CODE = 19")
+	check(version_ok,"v2.4.3 release is version 2.4.3 / versionCode 19 in project settings, export preset and packager")
+
+	# --- new launcher artwork: bright full-bleed legacy icon, emerald-teal solid background and opaque seamless foreground ---
+	var main_img := Image.new()
+	var main_bytes := FileAccess.get_file_as_bytes("res://assets/icons/main.png")
+	var main_ok: bool = main_bytes.size()>0 and main_img.load_png_from_buffer(main_bytes)==OK and main_img.get_size()==Vector2i(192,192)
+	var main_min := 1.0
+	var main_ring_sum := 0.0
+	var main_sum := Vector3.ZERO
+	if main_ok:
+		for y: int in 192:
+			for x: int in 192:
+				var c := main_img.get_pixel(x,y)
+				main_sum += Vector3(c.r,c.g,c.b)
+				if x==0 or y==0 or x==191 or y==191:
+					var l := c.get_luminance()
+					main_ring_sum += l
+					main_min = minf(main_min,l)
+		main_ok = main_min>0.08 and main_ring_sum/764.0>0.35 and main_sum.y>main_sum.x and main_sum.z>main_sum.x
+	check(main_ok,"v2.4.3 main.png is a bright 192x192 full-bleed launcher icon with no dark margins or frame")
+
+	var bg_img := Image.new()
+	var bg_bytes := FileAccess.get_file_as_bytes("res://assets/icons/background.png")
+	var bg_ok: bool = bg_bytes.size()>0 and bg_img.load_png_from_buffer(bg_bytes)==OK and bg_img.get_size()==Vector2i(432,432)
+	var bg_color := Color.BLACK
+	if bg_ok:
+		bg_color = bg_img.get_pixel(0,0)
+		for y: int in 432:
+			for x: int in 432:
+				if not bg_img.get_pixel(x,y).is_equal_approx(bg_color):
+					bg_ok = false
+		bg_ok = bg_ok and bg_color.r8==39 and bg_color.g8==151 and bg_color.b8==142 and bg_color.get_luminance()>0.3 and bg_color.g8>bg_color.r8*2 and bg_color.b8>bg_color.r8*2
+	check(bg_ok,"v2.4.3 background.png is a solid 432x432 emerald-teal #27978E fill from the averaged source edge, not dark #050816")
+
+	var fg_img := Image.new()
+	var fg_bytes := FileAccess.get_file_as_bytes("res://assets/icons/foreground.png")
+	var fg_ok: bool = fg_bytes.size()>0 and fg_img.load_png_from_buffer(fg_bytes)==OK and fg_img.get_size()==Vector2i(432,432)
+	var fg_opaque := true
+	var fg_min := 1.0
+	var fg_ring_sum := 0.0
+	var fg_sum := Vector3.ZERO
+	if fg_ok:
+		for y: int in 432:
+			for x: int in 432:
+				var c := fg_img.get_pixel(x,y)
+				if c.a<0.999:
+					fg_opaque = false
+				fg_sum += Vector3(c.r,c.g,c.b)
+				if x==0 or y==0 or x==431 or y==431:
+					var l := c.get_luminance()
+					fg_ring_sum += l
+					fg_min = minf(fg_min,l)
+		fg_ok = fg_opaque and fg_min>0.08 and fg_ring_sum/1724.0>0.35 and fg_sum.y>fg_sum.x and fg_sum.z>fg_sum.x
+	check(fg_ok,"v2.4.3 foreground.png is an opaque 432x432 adaptive layer without dark frame: bright edge-extended ring and no transparent or black margins")
+
+	var prep_src := FileAccess.get_file_as_string("res://tools/prepare_assets.py")
+	var emblem_kept: bool = FileAccess.get_sha256("res://assets/ui/app_emblem.webp")=="a6b6fd78401f20d343336f5b9657e2565ecefa6637a5951be666323075734352" and FileAccess.get_sha256("res://assets/ui/boot.png")=="6bf44a33163b63414f2d7e7547b5ceb5a53ccac3dac180e014add0675ca68de5"
+	var rustore_icon_ok := true
+	var rustore_icon_path := "res://build/rustore-icon-512.png"
+	if FileAccess.file_exists(rustore_icon_path):
+		var rr_img := Image.new()
+		rustore_icon_ok = rr_img.load_png_from_buffer(FileAccess.get_file_as_bytes(rustore_icon_path))==OK and rr_img.get_size()==Vector2i(512,512)
+		for corner: Vector2i in [Vector2i(0,0),Vector2i(511,0),Vector2i(0,511),Vector2i(511,511)]:
+			var rc := rr_img.get_pixel(corner.x,corner.y)
+			rustore_icon_ok = rustore_icon_ok and rc.a>=0.999 and rc.get_luminance()>0.3
+	else:
+		rustore_icon_ok = prep_src.contains("root / \"build/rustore-icon-512.png\"")
+	check(rustore_icon_ok,"v2.4.3 rustore-icon-512.png is a 512x512 full-bleed PNG with opaque bright square corners and no rounded mask")
+	var prep_ok: bool = prep_src.contains("def launcher_icons(root, out, testing):") and prep_src.contains("def adaptive_foreground(art, mean_rgb):") and prep_src.contains("def border_mean(img):")
+	prep_ok = prep_ok and prep_src.contains("ICON_CANVAS = 432") and prep_src.contains("ICON_SAFE = 312") and prep_src.contains("ICON_PAD = (ICON_CANVAS - ICON_SAFE) // 2")
+	prep_ok = prep_ok and prep_src.contains("app_icon") and prep_src.contains("rustore-icon-512.png") and prep_src.contains("TEST app_icon") and prep_src.contains("elif testing:") and prep_src.contains("raise FileNotFoundError(src / \"app_icon\")")
+	prep_ok = prep_ok and prep_src.contains("launcher_icons(root, out, testing)") and prep_src.contains("boot.resize((384,384)") and emblem_kept
+	check(prep_ok,"v2.4.3 prepare_assets builds launcher icons from app_icon with a synthetic --test-root stub and keeps the inner emblem and boot splash byte-identical")
+
+	# --- creator profile: RuStore hides self-update, GitHub keeps it, neutral support wording and legal footer in ABOUT ---
+	var ui_src := FileAccess.get_file_as_string("res://src/creator_screen.gd")
+	var folder := fixture_dir.path_join("v243ui")
+	clear_dir(folder)
+	DirAccess.make_dir_recursive_absolute(folder)
+	var menu: Node2D = load("res://menu.tscn").instantiate()
+	menu.save = SaveManager.new(folder)
+	root.add_child(menu)
+	await process_frame
+	menu.show_screen(menu.Screen.CREATOR)
+	await process_frame
+	var donor_ok: bool = menu.DONATE_OPENED=="Открыта страница поддержки проекта в браузере." and not menu.DONATE_OPENED.to_lower().contains("оплат") and not ui_src.contains("защищённая страница оплаты")
+	check(donor_ok,"v2.4.3 DONATE_OPENED uses the neutral support-page wording without payment claims")
+
+	menu.updater.store_channel="rustore"
+	menu.updater.manifest_url="https://example.invalid/version.json"
+	menu.updater.calls=0
+	menu.status_open=false
+	menu.donate_open=false
+	menu.press(menu.UPDATE_BOX.get_center())
+	await process_frame
+	var font: Font = ThemeDB.fallback_font
+	var note_width: float = font.get_string_size(menu.RUSTORE_NOTE,HORIZONTAL_ALIGNMENT_LEFT,-1,20).x
+	var draw_branch: bool = ui_src.contains("if updater.store_channel == \"rustore\":") and ui_src.contains("panel(UPDATE_BOX,Color(\"0c1e39\"),AMBER_EDGE)")
+	draw_branch = draw_branch and ui_src.contains("line(RUSTORE_NOTE,UPDATE_BOX.position.x+12,UPDATE_BOX.get_center().y+20*0.34,UPDATE_BOX.size.x-24,20,AMBER_TINT)") and ui_src.contains("button(UPDATE_BOX,\"ПРОВЕРИТЬ ОБНОВЛЕНИЯ\",CYAN,false,22)")
+	var rustore_ui_ok: bool = menu.updater.store_channel=="rustore" and not menu.status_open and menu.updater.calls==0 and menu.updater.status=="" and not menu.donate_open and menu.screen==menu.Screen.CREATOR
+	rustore_ui_ok = rustore_ui_ok and menu.RUSTORE_NOTE=="ОБНОВЛЕНИЯ В RUSTORE" and note_width<=menu.UPDATE_BOX.size.x-24.0 and draw_branch
+	check(rustore_ui_ok,"v2.4.3 rustore channel hides the UPDATE_BOX button behind an informational note and ignores clicks without any request or modal")
+
+	menu.updater.store_channel="github"
+	menu.updater.manifest_url=""
+	menu.updater.calls=0
+	menu.status_open=false
+	menu.press(menu.UPDATE_BOX.get_center())
+	var github_ui_ok: bool = menu.status_open and menu.updater.calls==0 and menu.updater.status.contains("офлайн")
+	menu.back()
+	github_ui_ok = github_ui_ok and menu.screen==menu.Screen.CREATOR and not menu.status_open
+	check(github_ui_ok,"v2.4.3 github channel keeps the active UPDATE_BOX button and its offline update dialog")
+
+	var legal_text_ok: bool = menu.LEGAL_ONE=="Оригинальное произведение · все совпадения случайны." and menu.LEGAL_TWO=="Контент создан авторами с помощью цифровых инструментов и ИИ."
+	legal_text_ok = legal_text_ok and not menu.LEGAL_ONE.to_lower().contains("px") and not menu.LEGAL_TWO.to_lower().contains("px") and ui_src.contains("line(LEGAL_ONE,LEGAL_X,LEGAL_ONE_Y,LEGAL_W,LEGAL_PX,LEGAL_TINT)") and ui_src.contains("line(LEGAL_TWO,LEGAL_X,LEGAL_TWO_Y,LEGAL_W,LEGAL_PX,LEGAL_TINT)")
+	check(legal_text_ok,"v2.4.3 ABOUT draws the exact two-line legal disclaimer as separate small lines without 'px' or brand names")
+
+	# Conservative line boxes: glyphs extend at most one em above the baseline and a quarter em below it.
+	var motto_box := Rect2(768.0,float(menu.ABOUT_MOTTO_Y)-19.0,444.0,19.0+ceil(19.0/4.0))
+	var count_box := Rect2(768.0,float(menu.ABOUT_COUNT_Y)-17.0,444.0,17.0+ceil(17.0/4.0))
+	var one_box := Rect2(float(menu.LEGAL_X),float(menu.LEGAL_ONE_Y)-float(menu.LEGAL_PX),float(menu.LEGAL_W),float(menu.LEGAL_PX)+ceil(float(menu.LEGAL_PX)/4.0))
+	var two_box := Rect2(float(menu.LEGAL_X),float(menu.LEGAL_TWO_Y)-float(menu.LEGAL_PX),float(menu.LEGAL_W),float(menu.LEGAL_PX)+ceil(float(menu.LEGAL_PX)/4.0))
+	var boxes: Array[Rect2] = [motto_box,count_box,one_box,two_box]
+	var layout_ok: bool = menu.ABOUT_MOTTO_Y==524 and menu.ABOUT_COUNT_Y==554 and menu.ABOUT_MOTTO_Y<540 and menu.ABOUT_COUNT_Y<572
+	layout_ok = layout_ok and int(menu.LEGAL_PX)==13 and int(menu.LEGAL_PX)<17 and menu.LEGAL_X==750 and menu.LEGAL_W==480 and menu.LEGAL_ONE_Y==579 and menu.LEGAL_TWO_Y==600
+	layout_ok = layout_ok and is_equal_approx(motto_box.get_center().x,menu.ABOUT_RIGHT.get_center().x) and is_equal_approx(count_box.get_center().x,menu.ABOUT_RIGHT.get_center().x) and is_equal_approx(one_box.get_center().x,menu.ABOUT_RIGHT.get_center().x) and is_equal_approx(two_box.get_center().x,menu.ABOUT_RIGHT.get_center().x)
+	layout_ok = layout_ok and menu.ABOUT_RIGHT.encloses(motto_box) and menu.ABOUT_RIGHT.encloses(count_box) and menu.ABOUT_RIGHT.encloses(one_box) and menu.ABOUT_RIGHT.encloses(two_box)
+	for i: int in boxes.size():
+		layout_ok = layout_ok and not boxes[i].intersects(menu.ABOUT_CREDITS) and not boxes[i].intersects(menu.ABOUT_ALBUM)
+		for j: int in range(i+1,boxes.size()):
+			layout_ok = layout_ok and not boxes[i].intersects(boxes[j])
+	check(layout_ok,"v2.4.3 ABOUT raises both captions and fits two small legal lines inside the right panel with positive gaps and no overlap of buttons or each other")
+	menu.free()
+	clear_dir(folder)
+
+	# --- packaging/build tooling sources: profiles are explicit and portable ---
+	var pack_profiles_ok: bool = pack_src.contains("add_argument(\"--profile\", choices=tuple(PROFILES), default=\"local\"")
+	pack_profiles_ok = pack_profiles_ok and pack_src.contains('"local": "DinoQuantum-v2.4.3.apk"') and pack_src.contains('"github": "DinoQuantum-v2.4.3-github.apk"') and pack_src.contains('"rustore": "DinoQuantum-v2.4.3-rustore.apk"')
+	pack_profiles_ok = pack_profiles_ok and pack_src.contains("def endpoints(config, profile):") and pack_src.contains("if profile == \"github\":") and pack_src.contains("elif profile == \"rustore\":")
+	pack_profiles_ok = pack_profiles_ok and pack_src.contains("store_channel=github and a non-empty strict HTTPS manifest_url") and pack_src.contains("store_channel=rustore and manifest_url=\\\"\\\"")
+	pack_profiles_ok = pack_profiles_ok and pack_src.contains("RELEASE_APK_URL = \"https://github.com/lbb4000-dotcom/dino-quantum-snake/releases/download/v2.4.3/DinoQuantum-v2.4.3-github.apk\"") and pack_src.contains("if profile == \"github\":") and pack_src.contains("draft.replace(OUT / \"version.json\")")
+	check(pack_profiles_ok,"v2.4.3 packager exposes --profile local/github/rustore with the three distinct APK names, profile-bound endpoint checks and github-only version.json")
+
+	# Build the forbidden workstation-path probes at runtime so no local path is stored in the public test tree.
+	var drive := "C" + ":"
+	var forbidden_build: Array[String] = [drive + "/" + "Users", drive + "\\" + "Users", drive + "/" + "zap" + "ret2", drive + "\\" + "zap" + "ret2", "hidden" + "-process", "codex" + "_assistant"]
+	var build_ok := true
+	for token: String in forbidden_build:
+		build_ok = build_ok and not build_src.contains(token)
+	build_ok = build_ok and build_src.contains("[ValidateSet('local', 'github', 'rustore', 'all')]") and build_src.contains("[string]$Profile = 'local'") and build_src.contains("'all' { @('github', 'rustore') }")
+	build_ok = build_ok and build_src.contains("DINO_GODOT") and build_src.contains("DINO_PYTHON") and build_src.contains("Get-Command") and build_src.contains("} finally {") and build_src.contains("[IO.File]::WriteAllBytes($config, $originalBytes)")
+	build_ok = build_ok and build_src.contains("--profile', $name") and build_src.contains("Set-QuotedSetting $text 'store_channel' $channel")
+	check(build_ok,"v2.4.3 build.ps1 has -Profile local/github/rustore/all, discovers tools from environment/PATH, contains no workstation paths and restores project.godot in finally")
+
+	var flow_ok: bool = flow_src.contains("STORE_CHANNEL: github") and flow_src.contains("MANIFEST_URL: ${{ vars.UPDATE_MANIFEST_URL }}") and flow_src.contains("DONATE_URL: ${{ vars.DONATE_URL }}") and flow_src.contains("STORE_CHANNEL: rustore")
+	flow_ok = flow_ok and flow_src.contains("python3 tools/package_android.py --profile github") and flow_src.contains("python3 tools/package_android.py --profile rustore")
+	flow_ok = flow_ok and flow_src.contains("build/DinoQuantum-v2.4.3-github.apk") and flow_src.contains("build/DinoQuantum-v2.4.3-rustore.apk") and flow_src.contains("build/version.json")
+	flow_ok = flow_ok and flow_src.contains("DinoQuantum-$TAG-github.apk") and flow_src.contains("(\"manifest_url\", \"\")") and flow_src.contains("releases/download/v2.4.3/DinoQuantum-v2.4.3-github.apk") and flow_src.contains("--clobber")
+	check(flow_ok,"v2.4.3 workflow builds and uploads both profiles in one run, keeps RuStore manifest empty and publishes exactly DinoQuantum-$TAG-github.apk with version.json")
+
+func run() -> void:
+	clear_dir(fixture_dir)
+	DirAccess.make_dir_recursive_absolute(fixture_dir)
+	test_grid()
+	test_pool()
+	test_movement()
+	test_input()
+	bench()
+	var arena: Node2D = load("res://arena.tscn").instantiate()
+	root.add_child(arena)
+	await process_frame
+	await physics_frame
+	check(arena.sim.crystal.last_drawn==500 and arena.crystals.instance_count==600 and arena.heads.instance_count==14,"scene and batches")
+	check(Engine.max_fps==60 and ProjectSettings.get_setting("rendering/renderer/rendering_method")=="gl_compatibility","GLES and frame cap")
+	arena.touch(0,Vector2(180,510),true)
+	arena.pilot.drag(0,Vector2(260,510))
+	arena.touch(4,arena.pilot.pause,true)
+	arena.touch(4,arena.pilot.pause,false)
+	check(arena.pilot.steer_id==-1 and arena.pilot.course==Vector2.RIGHT,"pause releases joystick and keeps course")
+	var tick: int = arena.sim.tick
+	await physics_frame
+	await physics_frame
+	check(arena.hud.paused and tick==arena.sim.tick,"pause stops physics")
+	arena.touch(5,arena.hud.settings_box.get_center(),true)
+	arena.settings.press(arena.settings.toggle(1).get_center())
+	arena.back()
+	arena.touch(6,arena.hud.resume_box.get_center(),true)
+	await physics_frame
+	await physics_frame
+	check(arena.pilot.tap and not arena.hud.paused and arena.sim.tick>tick,"toggle and resume")
+	var fitting: bool = true
+	for width: int in [1280,1612,1680]:
+		var safe := Rect2(70,12,width-90,695)
+		arena.pilot.layout(safe,Vector2(width/2.0,360))
+		arena.hud.layout(safe)
+		fitting = fitting and safe.has_point(arena.pilot.boost+Vector2(92,92)) and safe.encloses(arena.hud.exit_box) and safe.encloses(arena.hud.resume_box) and safe.has_point(arena.pilot.pause+Vector2(46,-46))
+	check(fitting,"safe bounds 16:9 / 1612x720 / 21:9")
+	var sample: String = "user://rss_fixture.tmp"
+	var fixture: FileAccess = FileAccess.open(sample,FileAccess.WRITE)
+	fixture.store_string("a".repeat(4200)+"Name:\tArena\nVmSize:\t999999 kB\nVmRSS:\t99328 kB\n")
+	fixture.close()
+	arena.hud.status_path = sample
+	check(arena.hud.memory_mb()==97 and arena.hud.memory_mb()==97,"RSS reading and rewind")
+	arena.hud.status_path = ""
+	fixture = FileAccess.open(sample,FileAccess.WRITE)
+	fixture.store_string("582012 24576 8 0 0 0 0")
+	fixture.close()
+	arena.hud.statm_path = sample
+	var buffer_file: FileAccess = FileAccess.open(sample,FileAccess.READ)
+	check(arena.hud.memory_mb()==96 and arena.hud.read_statm(buffer_file,16)==384,"statm 4K and 16K pages")
+	buffer_file.close()
+	arena.hud.statm_path = ""
+	arena.hud.debug(true)
+	arena.hud.report_ram(0)
+	check(not arena.hud.ram.visible and not arena.hud.ram_label.visible,"hide both zero RSS fields")
+	arena.hud.report_ram(105)
+	check(arena.hud.ram.visible and arena.hud.ram_label.visible,"both RSS fields recover")
+	release110(arena)
+	field102(arena)
+	field_fixes(arena)
+	regressions(arena)
+	battle_tests(arena)
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(sample))
+	for i: int in 120:
+		arena._physics_process(Simulation.DT)
+		arena._process(Simulation.DT)
+	var mem: int = OS.get_static_memory_usage()
+	var objects: int = int(Performance.get_monitor(Performance.OBJECT_COUNT))
+	var drift: int = 0
+	var seen_mega: bool = false
+	var seen_event: bool = false
+	var first_rank: int = arena.sim.ranks[0]
+	var seen_rank_change: bool = false
+	for i: int in 1200:
+		if i%500==0:
+			arena.sim.mega_charge = 100
+			arena.pilot.mega_pressed = true
+			arena.sim.start_event(1+floori(i/500.0))
+			arena.sim.trails[2+floori(i/500.0)].mass += 1000
+		if i % 150 == 0:
+			arena.touch(1,arena.pilot.boost,true)
+			arena.touch(2,Vector2(200,510),true)
+		if i % 150 == 45:
+			arena.touch(1,arena.pilot.boost,false)
+			arena.touch(2,Vector2(200,510),false)
+		arena.pilot.course = Vector2.from_angle(i*0.02)
+		arena._physics_process(Simulation.DT)
+		arena._process(Simulation.DT)
+		seen_mega = seen_mega or arena.sim.mega_ticks>0
+		seen_event = seen_event or arena.sim.event_age>5
+		seen_rank_change = seen_rank_change or first_rank!=arena.sim.ranks[0]
+		drift = maxi(drift,absi(OS.get_static_memory_usage()-mem))
+	print("FRAME samples=1200 max_abs_drift_bytes=",drift," net_bytes=",OS.get_static_memory_usage()-mem," objects=",int(Performance.get_monitor(Performance.OBJECT_COUNT))-objects)
+	check(drift==0 and objects==int(Performance.get_monitor(Performance.OBJECT_COUNT)),"scene object count and bytes stable across 1200 physics + draw updates")
+	check(seen_mega and seen_event and seen_rank_change,"frame run exercises mega, events and leader change")
+	phase2()
+	await v210_fixes(arena)
+	phase1_fixes(arena)
+	arena.free()
+	evolution()
+	giant_checks()
+	contracts()
+	sectors()
+	await navigation()
+	await rex()
+	rpg_tests()
+	meta_tests()
+	await live_rpg()
+	field5()
+	await creator_tests()
+	update_tests()
+	performance_modes()
+	release_balance()
+	await release_settings()
+	saves()
+	migration_tests()
+	await phase1_ui()
+	v210_assets()
+	await v210_base()
+	await v210_cinema()
+	await v210_titan()
+	await v210_bench()
+	await titan_arena_frames()
+	v220_field()
+	v220_assets()
+	await v220_base()
+	await v220_ui()
+	await v220_startup()
+	v220_input()
+	await v221_checks()
+	await v230_checks()
+	await v231_checks()
+	await v240_checks()
+	await v241_checks()
+	await v242_checks()
+	await v243_checks()
+	print("RESULT passed=",passed," failed=",failed)
+	quit(0 if failed==0 and passed==688 else 1)

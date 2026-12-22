@@ -1,0 +1,185 @@
+name: Android release
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      GODOT_VERSION: 4.4.1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install Android SDK and Godot
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;34.0.0" "platform-tools"
+          base="https://github.com/godotengine/godot-builds/releases/download/${GODOT_VERSION}-stable"
+          engine="Godot_v${GODOT_VERSION}-stable_linux.x86_64"
+          templates="Godot_v${GODOT_VERSION}-stable_export_templates.tpz"
+          target="$HOME/.local/share/godot/export_templates/${GODOT_VERSION}.stable"
+          mkdir -p "$target" "$HOME/.config/godot" build
+          touch build/.gdignore
+          (
+            cd "$RUNNER_TEMP"
+            curl -fsSL --retry 3 "$base/$engine.zip" -o "$engine.zip"
+            curl -fsSL --retry 3 "$base/$templates" -o "$templates"
+            echo "7a8d14ade489fd4d22f178193021fe8a876a9e51068ed4d4de26dac3ae4c59a88  $templates" | sha256sum --check
+            unzip -q "$engine.zip"
+            install -m 755 "$engine" "$RUNNER_TEMP/godot"
+            unzip -qj "$templates" templates/android_debug.apk templates/android_release.apk templates/android_source.zip -d "$target"
+          )
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+          printf '[gd_resource type="EditorSettings" format=3]\n\n[resource]\nexport/android/android_sdk_path = "%s"\nexport/android/java_sdk_path = "%s"\n' "$ANDROID_HOME" "$JAVA_HOME" > "$HOME/.config/godot/editor_settings-4.4.tres"
+      - name: Configure GitHub profile and run regression tests
+        shell: bash
+        env:
+          STORE_CHANNEL: github
+          MANIFEST_URL: ${{ vars.UPDATE_MANIFEST_URL }}
+          DONATE_URL: ${{ vars.DONATE_URL }}
+        run: |
+          set -euo pipefail
+          cp project.godot "$RUNNER_TEMP/project.godot.clean"
+          python3 - <<'PY'
+          import json, os, re
+          from pathlib import Path
+          from urllib.parse import urlsplit
+          def strict_https(value):
+              if len(value) > 2048 or any(c in value for c in "\\#") or any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in value) or value.count("://") != 1:
+                  return False
+              u = urlsplit(value)
+              return u.scheme == "https" and bool(u.hostname) and not u.username and not u.password and not u.fragment
+          channel = os.environ["STORE_CHANNEL"]
+          manifest = os.environ.get("MANIFEST_URL", "")
+          donate = os.environ.get("DONATE_URL", "")
+          if channel == "github":
+              if not strict_https(manifest):
+                  raise SystemExit("UPDATE_MANIFEST_URL must be a non-empty strict HTTPS URL for the github profile")
+          elif channel == "rustore":
+              manifest = ""  # RuStore builds never embed a self-update endpoint.
+          else:
+              raise SystemExit("Unknown release channel")
+          if donate not in ("", "https://mamazanuda.ru/dino-snake/"):
+              raise SystemExit("Invalid donate address")
+          path = Path("project.godot")
+          text = path.read_text(encoding="utf-8")
+          for key, value in (("store_channel", channel), ("manifest_url", manifest), ("donate_url", donate)):
+              pattern = re.compile(r'^' + re.escape(key) + r'="[^"\r\n]*"$', re.M)
+              if len(pattern.findall(text)) != 1:
+                  raise SystemExit(f"project.godot must contain exactly one {key} setting")
+              text = pattern.sub(lambda m, k=key, v=value: k + "=" + json.dumps(v), text)
+          path.write_text(text, encoding="utf-8")
+          print("profile=%s manifest_url=%s donate_url=%s" % (channel, manifest or "(empty)", donate or "(empty)"))
+          PY
+          godot --headless --import
+          godot --headless --script res://tests/run.gd | tee "$RUNNER_TEMP/test.log"
+          grep -Eq '^RESULT passed=[1-9][0-9]* failed=0$' "$RUNNER_TEMP/test.log"
+          godot --headless --export-release Android build/unsigned.apk
+      - name: Sign, verify and create version.json for GitHub profile
+        shell: bash
+        env:
+          RELEASE_KEYSTORE_B64: ${{ secrets.RELEASE_KEYSTORE_B64 }}
+          DINO_PASS: ${{ secrets.RELEASE_KEYSTORE_PASS }}
+          RELEASE_APK_URL: "https://github.com/${{ github.repository }}/releases/download/v2.4.3/DinoQuantum-v2.4.3-github.apk"
+        run: |
+          set -euo pipefail
+          umask 077
+          export DINO_KEYSTORE="$RUNNER_TEMP/release.p12"
+          trap 'rm -f -- "$DINO_KEYSTORE"' EXIT
+          test -n "$DINO_PASS"
+          test -n "$RELEASE_KEYSTORE_B64"
+          printf '%s' "$RELEASE_KEYSTORE_B64" | base64 --decode > "$DINO_KEYSTORE"
+          unset RELEASE_KEYSTORE_B64
+          python3 tools/package_android.py --profile github
+      - name: Configure RuStore profile and export the second APK from the same code
+        shell: bash
+        env:
+          STORE_CHANNEL: rustore
+          DONATE_URL: ${{ vars.DONATE_URL }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, re
+          from pathlib import Path
+          channel = "rustore"
+          donate = os.environ.get("DONATE_URL", "")
+          if donate not in ("", "https://mamazanuda.ru/dino-snake/"):
+              raise SystemExit("Invalid donate address")
+          path = Path("project.godot")
+          text = path.read_text(encoding="utf-8")
+          for key, value in (("store_channel", channel), ("manifest_url", ""), ("donate_url", donate)):
+              pattern = re.compile(r'^' + re.escape(key) + r'="[^"\r\n]*"$', re.M)
+              if len(pattern.findall(text)) != 1:
+                  raise SystemExit(f"project.godot must contain exactly one {key} setting")
+              text = pattern.sub(lambda m, k=key, v=value: k + "=" + json.dumps(v), text)
+          path.write_text(text, encoding="utf-8")
+          print("profile=%s manifest_url=(empty) donate_url=%s" % (channel, donate or "(empty)"))
+          PY
+          godot --headless --export-release Android build/unsigned.apk
+      - name: Sign and verify RuStore profile
+        shell: bash
+        env:
+          RELEASE_KEYSTORE_B64: ${{ secrets.RELEASE_KEYSTORE_B64 }}
+          DINO_PASS: ${{ secrets.RELEASE_KEYSTORE_PASS }}
+        run: |
+          set -euo pipefail
+          umask 077
+          export DINO_KEYSTORE="$RUNNER_TEMP/release.p12"
+          trap 'rm -f -- "$DINO_KEYSTORE"' EXIT
+          test -n "$DINO_PASS"
+          test -n "$RELEASE_KEYSTORE_B64"
+          printf '%s' "$RELEASE_KEYSTORE_B64" | base64 --decode > "$DINO_KEYSTORE"
+          unset RELEASE_KEYSTORE_B64
+          python3 tools/package_android.py --profile rustore
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DinoQuantum-v2.4.3
+          if-no-files-found: error
+          path: |
+            build/DinoQuantum-v2.4.3-github.apk
+            build/DinoQuantum-v2.4.3-rustore.apk
+            build/version.json
+      - name: Publish tagged GitHub APK and manifest
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$TAG" = "v$(python3 -c 'import json; print(json.load(open("build/version.json"))["version"])')"
+          python3 - <<'PY'
+          import hashlib, json, os
+          from pathlib import Path
+          manifest = json.loads(Path("build/version.json").read_text(encoding="utf-8"))
+          tag = os.environ["TAG"]
+          expected = f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/releases/download/{tag}/DinoQuantum-{tag}-github.apk"
+          if manifest["version"] != "2.4.3" or manifest["version_code"] != 19:
+              raise SystemExit("version.json does not describe 2.4.3 / 19")
+          if manifest["apk_url"] != expected:
+              raise SystemExit(f"version.json apk_url {manifest['apk_url']} does not match release asset {expected}")
+          asset = Path("build") / f"DinoQuantum-{tag}-github.apk"
+          if hashlib.sha256(asset.read_bytes()).hexdigest() != manifest["sha256"]:
+              raise SystemExit("version.json sha256 does not match the GitHub APK")
+          print("publishing", expected)
+          PY
+          assets=("build/DinoQuantum-$TAG-github.apk" build/version.json)
+          test -f "${assets[0]}"
+          test -f "${assets[1]}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "${assets[@]}" --clobber
+          else
+            gh release create "$TAG" "${assets[@]}" --verify-tag --title "DinoQuantum $TAG" --generate-notes
+          fi

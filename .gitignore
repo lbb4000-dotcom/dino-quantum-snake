@@ -1,0 +1,31 @@
+# Local editor cache and generated exports
+.godot/
+build/
+*.apk
+*.aab
+*.apk.idsig
+*.idsig
+*.pck
+
+# Raw owner artwork, release keys and passwords never belong in Git
+assets_raw/
+keystore/
+*.keystore
+*.jks
+*.p12
+*.pfx
+*.dpapi
+
+# Python, OS and local scratch files
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.env
+.env.*
+*.log
+*.tmp
+.DS_Store
+Thumbs.db
+desktop.ini
