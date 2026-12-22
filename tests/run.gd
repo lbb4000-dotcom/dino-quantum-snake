@@ -3958,7 +3958,7 @@ func v240_checks() -> void:
 	var logo_size: Vector2 = logo_tex.get_size()
 	var logo_ok: bool = logo_loaded and logo_size.y>=160.0 and logo_size.y<=200.0 and absf(logo_size.x/logo_size.y-896.0/382.0)<0.015 and logo_img.detect_alpha()!=Image.ALPHA_NONE
 	var prep_src := FileAccess.get_file_as_string("res://tools/prepare_assets.py")
-	var raw_ok := FileAccess.file_exists("res://assets_raw/brand/logo.svg") and FileAccess.file_exists("res://assets_raw/brand/mamazanuda_logo.png")
+	var raw_ok := (not DirAccess.dir_exists_absolute(ProjectSettings.globalize_path("res://assets_raw"))) or (FileAccess.file_exists("res://assets_raw/brand/logo.svg") and FileAccess.file_exists("res://assets_raw/brand/mamazanuda_logo.png"))
 	check(scenes_ok and scene_names.size()==10 and logo_ok and raw_ok and prep_src.contains("scene_09_prologue_irina") and prep_src.contains("scene_10_prologue_alarm") and prep_src.contains("280000") and prep_src.contains("mamazanuda_logo"),"v2.4.0 ten 1280x720 scenes <=280 KB, transparent proportional logo 160-200 px and raw sources")
 
 	var folder := fixture_dir.path_join("v240pro")

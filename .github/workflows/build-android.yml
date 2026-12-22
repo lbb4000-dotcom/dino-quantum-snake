@@ -36,7 +36,7 @@ jobs:
             cd "$RUNNER_TEMP"
             curl -fsSL --retry 3 "$base/$engine.zip" -o "$engine.zip"
             curl -fsSL --retry 3 "$base/$templates" -o "$templates"
-            echo "7a8d14ade489fd4d22f178193021fe8a876a9e51068ed4d4de26dac3ae4c59a88  $templates" | sha256sum --check
+            echo "8f461c7d6e91a0fbabfc95b1e4ca70ff1732c6f2920956a16b086ec2a85b5f7e238baf4dbce60dcc5630fae3bcb9a1fa2ae2027b92cb495c02d082705715e441  $templates" | sha512sum --check
             unzip -q "$engine.zip"
             install -m 755 "$engine" "$RUNNER_TEMP/godot"
             unzip -qj "$templates" templates/android_debug.apk templates/android_release.apk templates/android_source.zip -d "$target"
