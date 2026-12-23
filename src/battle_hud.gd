@@ -42,6 +42,8 @@ var banner := Node2D.new()
 var backplate := Polygon2D.new()
 var combo_label := Readout.new(2,0.6,CYAN,true)
 var combo_title: Label
+var mega_a := ""
+var mega_b := ""
 var last_rank_tick: int = -1
 
 func sprite(tex: Texture2D, width: float, parent: Node = self) -> Sprite2D:
@@ -53,7 +55,7 @@ func sprite(tex: Texture2D, width: float, parent: Node = self) -> Sprite2D:
 
 func label(text: String, size: int, tint: Color, parent: Node = self) -> Label:
 	var item := Label.new()
-	item.text = text
+	item.text = Loc.t(text)
 	item.add_theme_color_override("font_color",tint)
 	item.add_theme_font_size_override("font_size",size)
 	item.add_theme_constant_override("outline_size",4)
@@ -63,6 +65,8 @@ func label(text: String, size: int, tint: Color, parent: Node = self) -> Label:
 	return item
 
 func _ready() -> void:
+	mega_a = Loc.t("МЕГА-")
+	mega_b = Loc.t("СИЛА")
 	add_child(glitch)
 	glitch.modulate.a = 0
 	for i: int in 5:
@@ -138,7 +142,7 @@ func _ready() -> void:
 		item.modulate.a = 0
 		tips.append(item)
 	for i: int in range(5,10):
-		var item := label("СПАСЁН ДИНОЗАВР: "+GearCatalog.DINOS[i]+"! Зайди в Дино-Базу!",24,GOLD,toast)
+		var item := label(Loc.t("СПАСЁН ДИНОЗАВР: ")+Loc.t(GearCatalog.DINOS[i])+Loc.t("! Зайди в Дино-Базу!"),24,GOLD,toast)
 		item.modulate.a = 0
 		tips.append(item)
 	banner.modulate.a = 0.0
@@ -158,7 +162,7 @@ func _ready() -> void:
 		face.position = Vector2(-233,0)
 		faces.append(face)
 	for i: int in RadioFeed.LINES.size():
-		var line := label(RadioFeed.NAMES[RadioFeed.WHO[i]]+"   •   РАЦИЯ",20,GOLD,radio)
+		var line := label(Loc.t(RadioFeed.NAMES[RadioFeed.WHO[i]])+Loc.t("   •   РАЦИЯ"),20,GOLD,radio)
 		line.position = Vector2(-182,-36)
 		for j: int in 3:
 			var words := label(RadioFeed.LINES[i][j],24,Color.WHITE,line)
@@ -224,8 +228,8 @@ func _draw() -> void:
 	draw_circle(button,75,Color("55279f"))
 	draw_arc(button,75,0,TAU,64,Color("bd84ff"),3,true)
 	draw_texture_rect(preload("res://assets/arena/crown.svg"),Rect2(button-Vector2(24,62),Vector2(48,35)),false)
-	draw_string(ThemeDB.fallback_font,button+Vector2(-75,5),"МЕГА-",HORIZONTAL_ALIGNMENT_CENTER,150,26,Color.WHITE)
-	draw_string(ThemeDB.fallback_font,button+Vector2(-75,36),"СИЛА",HORIZONTAL_ALIGNMENT_CENTER,150,26,Color.WHITE)
+	draw_string(ThemeDB.fallback_font,button+Vector2(-75,5),mega_a,HORIZONTAL_ALIGNMENT_CENTER,150,26,Color.WHITE)
+	draw_string(ThemeDB.fallback_font,button+Vector2(-75,36),mega_b,HORIZONTAL_ALIGNMENT_CENTER,150,26,Color.WHITE)
 
 func aim_arrow(item: Sprite2D, target: Vector2, cam: Vector2, zoom: float) -> void:
 	var delta: Vector2 = (target-cam)*zoom

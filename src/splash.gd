@@ -1,8 +1,15 @@
 extends Node2D
 signal loaded(scene: PackedScene)
 const EMBLEM := preload("res://assets/ui/app_emblem.webp")
-const TICKER := "★ КВАНТОВЫЙ ДИНО-ЗМЕЙ ★ РУКОВОДИТЕЛЬ ПРОЕКТА — "+preload("res://src/author.gd").UPPER+" ★ ОТРЯД: АРТЁМ, ТЁМА-ЩИТ, ТИХОМИР И ЯНА ★ СПАСИ ДИНО-ЗЕМЛЮ! ★"
+const AUTHOR := preload("res://src/author.gd")
+const TICKER := "★ КВАНТОВЫЙ ДИНО-ЗМЕЙ ★ РУКОВОДИТЕЛЬ ПРОЕКТА — "
+const TICKER_TAIL := " ★ ОТРЯД: АРТЁМ, ТЁМА-ЩИТ, ТИХОМИР И ЯНА ★ СПАСИ ДИНО-ЗЕМЛЮ! ★"
+const SAVE_PATH := "user://save_v2.json"
 const WARM: Array[String] = ["res://assets/portraits/yana.webp","res://assets/audio/music/bgm_menu.ogg","res://arena.tscn","res://menu.tscn"]
+var ticker_text := ""
+var title_text := ""
+var loading_text := ""
+var save_path := SAVE_PATH
 var held: Array[Resource] = []
 var elapsed: float = 0.0
 var fraction: float = 0.0
@@ -14,6 +21,11 @@ var fast: bool = false
 var done: bool = false
 
 func _ready() -> void:
+	# Resolve the saved language before any text is built or drawn on this first scene.
+	Loc.apply(_saved_language())
+	ticker_text = Loc.t(TICKER)+AUTHOR.display_upper()+Loc.t(TICKER_TAIL)
+	title_text = Loc.t("КВАНТОВЫЙ ДИНО-ЗМЕЙ")
+	loading_text = Loc.t("ЗАГРУЗКА...")
 	fast = OS.get_cmdline_user_args().has("--fast-start")
 	logo.texture = EMBLEM
 	logo.scale = Vector2.ONE*0.63
@@ -31,7 +43,7 @@ func _ready() -> void:
 	bar.polygon = PackedVector2Array([Vector2.ZERO,Vector2(494,0),Vector2(494,9),Vector2(0,9)])
 	bar.color = Color("4fffe1")
 	add_child(bar)
-	ticker.text = TICKER
+	ticker.text = ticker_text
 	ticker.add_theme_font_size_override("font_size",24)
 	ticker.modulate = Color("86eaff")
 	add_child(ticker)
@@ -47,6 +59,18 @@ func _ready() -> void:
 			return
 		held.append(resource)
 
+func _saved_language() -> String:
+	if not FileAccess.file_exists(save_path):
+		return "auto"
+	var json := JSON.new()
+	if json.parse(FileAccess.get_file_as_string(save_path))!=OK or not json.data is Dictionary:
+		return "auto"
+	var settings: Variant = json.data.get("settings")
+	if not settings is Dictionary:
+		return "auto"
+	var chosen: Variant = settings.get("language")
+	return chosen if chosen is String and chosen in ["auto","ru","en"] else "auto"
+
 func layout() -> void:
 	var size: Vector2 = get_viewport_rect().size
 	logo.position = size*0.5-Vector2(0,87)
@@ -60,8 +84,8 @@ func _draw() -> void:
 	draw_rect(Rect2(Vector2.ZERO,size),Color("050816"))
 	draw_circle(logo.position,163,Color("08213e"))
 	draw_arc(logo.position,161,0,TAU,128,Color("1c6685"),2,true)
-	draw_string(ThemeDB.fallback_font,Vector2(0,size.y*0.5+138),"КВАНТОВЫЙ ДИНО-ЗМЕЙ",HORIZONTAL_ALIGNMENT_CENTER,size.x,47,Color.WHITE)
-	draw_string(ThemeDB.fallback_font,Vector2(0,size.y*0.5+194),"ЗАГРУЗКА...",HORIZONTAL_ALIGNMENT_CENTER,size.x,24,Color("ffcf4c"))
+	draw_string(ThemeDB.fallback_font,Vector2(0,size.y*0.5+138),title_text,HORIZONTAL_ALIGNMENT_CENTER,size.x,47,Color.WHITE)
+	draw_string(ThemeDB.fallback_font,Vector2(0,size.y*0.5+194),loading_text,HORIZONTAL_ALIGNMENT_CENTER,size.x,24,Color("ffcf4c"))
 	draw_rect(Rect2(bar.position,Vector2(494,9)),Color("173751"))
 
 func _process(dt: float) -> void:

@@ -21,7 +21,7 @@ func blank() -> Dictionary:
 		"claimed_star_chests":0,"claimed_trophy_rewards":0,"rescued_mask":0,"active_companion":-1,
 		"talents":[0,0,0,0,0,0],"inventory":[],"equipped":[-1,-1,-1,-1],"chest_pity":0,
 		"unlocked_skins":1,"active_skin":0,"medals_mask":0,
-		"settings":{"music_volume":0.85,"sfx_volume":0.90,"graphics_mode":0,"season_mode":0,"tap":false,"music_muted":false,"sfx_muted":false,"vibration":true,"debug_hud":false},
+		"settings":{"music_volume":0.85,"sfx_volume":0.90,"graphics_mode":0,"season_mode":0,"tap":false,"music_muted":false,"sfx_muted":false,"vibration":true,"debug_hud":false,"language":"auto"},
 		"stats":{"crowns":0,"fusions":0,"peak_cups":0,"fully_equipped":0,"kills":0,"head_eats":0,"bosses_defeated":0,"eggs_cracked":0,"contracts_done":0,"best_level":1,"best_score":0,"runs":0}
 	}
 
@@ -79,7 +79,10 @@ func decode(raw: Dictionary) -> void:
 			for field: String in data[key]:
 				if x.has(field):
 					if key=="settings":
-						if field=="graphics_mode" or field=="season_mode":
+						if field=="language":
+							var lang: Variant = x[field]
+							data.settings[field] = lang if lang is String and lang in ["auto","ru","en"] else "auto"
+						elif field=="graphics_mode" or field=="season_mode":
 							data.settings[field] = number(x[field],0,0,2 if field=="graphics_mode" else 4)
 						elif x[field] is bool:
 							data[key][field] = x[field]
@@ -163,7 +166,7 @@ func restore() -> void:
 		return
 	if valid(raw):
 		decode(raw)
-		if data.xp!=raw.get("xp") or data.pilot_level!=raw.get("pilot_level") or data.pilot_paid!=raw.get("pilot_paid") or not raw.settings.has("music_volume") or not raw.settings.has("sfx_volume") or not raw.has("prologue_seen") or not raw.stage_stars is Array or raw.stage_stars.size()!=30 or data.unlocked_stage!=raw.get("unlocked_stage") or not raw.has("titan_stars") or not raw.has("titan_mode") or not raw.has("base_tasks_mask") or not raw.has("seasons_seen_mask") or data.seasons_seen_mask!=raw.get("seasons_seen_mask") or not raw.has("tutorial_done") or not raw.has("welcome_gift_done"):
+		if data.xp!=raw.get("xp") or data.pilot_level!=raw.get("pilot_level") or data.pilot_paid!=raw.get("pilot_paid") or not raw.settings.has("music_volume") or not raw.settings.has("sfx_volume") or not raw.settings.has("language") or data.settings.language!=raw.settings.get("language") or not raw.has("prologue_seen") or not raw.stage_stars is Array or raw.stage_stars.size()!=30 or data.unlocked_stage!=raw.get("unlocked_stage") or not raw.has("titan_stars") or not raw.has("titan_mode") or not raw.has("base_tasks_mask") or not raw.has("seasons_seen_mask") or data.seasons_seen_mask!=raw.get("seasons_seen_mask") or not raw.has("tutorial_done") or not raw.has("welcome_gift_done"):
 			save()
 		return
 	raw = read(path+".bak")

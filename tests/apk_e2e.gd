@@ -1,10 +1,10 @@
 extends SceneTree
-# Сквозная проверка v2.4.3 на скомпилированных ресурсах подписанного APK.
+# Сквозная проверка v2.5.0 на скомпилированных ресурсах подписанного APK.
 # Драйвер не входит в APK: он копируется во временный распакованный проект
 # и обращается к res://src/*.gdc через remap-файлы APK. Один и тот же драйвер
 # проверяет оба профиля: github (встроенная проверка обновлений) и rustore.
 
-const EXPECTED := 171
+const EXPECTED := 175
 
 var passed := 0
 var failed := 0
@@ -385,11 +385,16 @@ func v220_mechanics() -> void:
 	m.update(s)
 	check(not m.turret_state[0] and s.battle_money == 15 and s.mega_charge == 15 and s.hitstop_req == 3, "mega destroys the turret once")
 
+func persisted_path(folder: String) -> String:
+	return folder.path_join("save_v2.json")
+
 func run() -> void:
+	Loc.locale_override = "ru"
+	Loc.apply("ru")
 	var folder := "user://apk_e2e"
 	clean_folder(folder)
-	var compiled_version: bool = str(ProjectSettings.get_setting("application/config/version")) == "2.4.3" and preload("res://src/update_manager.gd").CODE == 19 and preload("res://src/update_manager.gd").VERSION == "2.4.3" and str(ProjectSettings.get_setting("release/donate_url")) == "https://mamazanuda.ru/dino-snake/"
-	check(compiled_version, "compiled version 2.4.3 build 19 and live donate URL")
+	var compiled_version: bool = str(ProjectSettings.get_setting("application/config/version")) == "2.5.0" and preload("res://src/update_manager.gd").CODE == 20 and preload("res://src/update_manager.gd").VERSION == "2.5.0" and str(ProjectSettings.get_setting("release/donate_url")) == "https://mamazanuda.ru/dino-snake/"
+	check(compiled_version, "compiled version 2.5.0 build 20 and live donate URL")
 	check(SoundRack.CUES.size() == 24 and SoundRack.CUES[ArenaPowers.Sound.FANFARE].resource_path.ends_with("fanfare.wav") and SoundRack.CUES[ArenaPowers.Sound.BOSS_WARN].get_length() > 0.8, "all 24 SFX compiled and the six new cues are packed")
 	var rack := MusicRack.new()
 	root.add_child(rack)
@@ -760,6 +765,71 @@ func run() -> void:
 	check(compiled_view, "compiled Album loads one scene texture on demand")
 	check(menu.screen == menu.Screen.ABOUT and album.scene_tex == null, "compiled Album unloads its texture when leaving to About")
 	menu.show_screen(menu.Screen.HOME)
+	await process_frame
+
+	# --- v2.5.0 compiled localization: auto detection, live cycle, EN runtime and paused lock ---
+	Loc.locale_override = "en"
+	Loc.apply("en")
+	var catalog_ok: bool = Loc.CATALOG.STRINGS.size() >= 990 and Loc.t("НАСТРОЙКИ") == "SETTINGS" and Loc.t("ОБНОВЛЕНИЯ В RUSTORE") == "UPDATES VIA RUSTORE" and Loc.t("Сделано вместе") == "Made together" and Loc.t("Оригинальное произведение · все совпадения случайны.") == "Original work · any resemblance is purely coincidental."
+	for key: Variant in Loc.CATALOG.STRINGS:
+		var value: Variant = Loc.CATALOG.STRINGS[key]
+		if not (value is String) or value.is_empty() or Loc.has_px(value) or (Loc.has_cyrillic(value) and key != "Язык / Language"):
+			catalog_ok = false
+	var auto_ok := true
+	var samples: Dictionary = {"ru_RU":"ru","be_BY":"ru","kk_KZ":"ru","uk_UA":"ru","en_US":"en","en_GB":"en","de_DE":"en","es_ES":"en","ja_JP":"en"}
+	for code: String in samples:
+		auto_ok = auto_ok and Loc.resolve("auto",code) == samples[code]
+	check(catalog_ok and auto_ok, "compiled v2.5.0 EN catalog, canonical strings and Loc.resolve auto rules for ru/be/kk/uk and en/de/es/ja")
+
+	Loc.locale_override = "ru"
+	Loc.apply("auto")
+	menu.show_screen(menu.Screen.SETTINGS)
+	await process_frame
+	var live_ok: bool = Loc.mode == "auto" and Loc.active_lang == "ru" and menu.settings.language_value() == "Авто (Русский)"
+	menu.settings.press(menu.settings.toggle(5).get_center())
+	await process_frame
+	live_ok = live_ok and Loc.mode == "ru" and Loc.active_lang == "ru" and menu.settings.language_value() == "Русский" and SaveManager.new(folder).read(persisted_path(folder)).settings.language == "ru"
+	menu.settings.press(menu.settings.toggle(5).get_center())
+	await process_frame
+	var en_first: String = str(menu.base_hub.phrase_lines[0][0])
+	live_ok = live_ok and Loc.mode == "en" and Loc.active_lang == "en" and menu.settings.language_value() == "English" and SaveManager.new(folder).read(persisted_path(folder)).settings.language == "en" and not Loc.has_cyrillic(en_first) and menu.base_hub.phrase_lines.size() == 20 and menu.base_hub.exchange_lines.size() == 15 and menu.base_hub.chip_lines[0] == "TASK #1"
+	menu.settings.press(menu.settings.toggle(5).get_center())
+	await process_frame
+	live_ok = live_ok and Loc.mode == "auto" and Loc.active_lang == "ru" and menu.settings.language_value() == "Авто (Русский)" and SaveManager.new(folder).read(persisted_path(folder)).settings.language == "auto"
+	menu.settings.press(menu.settings.toggle(5).get_center())
+	menu.settings.press(menu.settings.toggle(5).get_center())
+	await process_frame
+	live_ok = live_ok and Loc.mode == "en" and Loc.active_lang == "en" and SaveManager.new(folder).read(persisted_path(folder)).settings.language == "en" and not Loc.has_cyrillic(str(menu.base_hub.phrase_lines[0][0]))
+	check(live_ok, "compiled Settings live cycle auto→ru→en→auto→en saves each choice, selects Auto EN only when locale allows and rebuilds BaseHub caches")
+
+	menu.show_screen(menu.Screen.HOME)
+	menu.sector = 0
+	menu.stage = 0
+	menu.play(0)
+	await process_frame
+	await physics_frame
+	var localized_arena: Node2D = menu.arena
+	var runtime_ok: bool = false
+	runtime_ok = localized_arena != null and Loc.active_lang == "en" and localized_arena.battle.names[0].text == "YOU" and localized_arena.battle.names[1].text == "SPARK" and localized_arena.battle.mega_a == "MEGA-" and localized_arena.battle.mega_b == "POWER"
+	runtime_ok = runtime_ok and localized_arena.hud.notices[0].text == "TAIL BITTEN OFF!" and localized_arena.hud.hit_banner.text == "-1 LEVEL!" and localized_arena.hud.drive.text == "DRIVE ×" and localized_arena.hud.ram_label.text == "MB" and localized_arena.hud.tutorial_labels[0].text.begins_with("TUTORIAL 1/4") and localized_arena.hud.tutorial_success_label.text.begins_with("GREAT JOB")
+	for caption: Label in localized_arena.hud.cause_labels:
+		runtime_ok = runtime_ok and not Loc.has_cyrillic(caption.text)
+	for message: Label in localized_arena.battle.messages:
+		runtime_ok = runtime_ok and not Loc.has_cyrillic(message.text) and not Loc.has_px(message.text)
+	localized_arena.set_physics_process(false)
+	localized_arena.freeze(true)
+	localized_arena.settings.open(localized_arena.options,menu.music,menu.sound)
+	await process_frame
+	var popped_mega: int = localized_arena.sim.mega_charge
+	for attempt: int in 4:
+		localized_arena.settings.press(localized_arena.settings.toggle(5).get_center())
+	var compiled_lock: bool = runtime_ok and localized_arena.settings.in_battle and localized_arena.hud.paused and Loc.mode == "en" and Loc.active_lang == "en" and str(localized_arena.options.language) == "en" and localized_arena.settings.language_value() == "Только в главном меню" and Loc.t(localized_arena.settings.language_value()) == "Main Menu only" and localized_arena.sim.mega_charge == popped_mega
+	check(runtime_ok, "compiled EN arena builds all Labels in setup: player names, MEGA POWER, notices, 12 death captions, teaching texts and battle messages are English with no px")
+	check(compiled_lock, "compiled paused battle locks Language / Язык: four clicks stay inert, show dimmed Main Menu only, keep EN and pause state")
+	localized_arena.freeze(false)
+	menu.home()
+	await process_frame
+	await process_frame
 
 	var persisted := SaveManager.new(folder)
 	persisted.restore()

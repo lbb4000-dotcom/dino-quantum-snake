@@ -9,10 +9,10 @@ const PICKUP := [0,0,0,8,12,16,20]
 const GUARD := [0,0,0,0,0,3,5]
 
 static func rank_info(r: int) -> String:
-	var info := "Старт отряда" if not r else "Рывок +%d%%"%DASH[r]
-	if CHARGE[r]: info += " · заряд +%d%%"%CHARGE[r]
-	if PICKUP[r]: info += " · сбор +%d%%"%PICKUP[r]
-	if GUARD[r]: info += " · защита +0,%d с"%GUARD[r]
+	var info := Loc.t("Старт отряда") if not r else Loc.tf("Рывок +%d%%",[DASH[r]])
+	if CHARGE[r]: info += Loc.tf(" · заряд +%d%%",[CHARGE[r]])
+	if PICKUP[r]: info += Loc.tf(" · сбор +%d%%",[PICKUP[r]])
+	if GUARD[r]: info += Loc.tf(" · защита +0,%d с",[GUARD[r]])
 	return info
 
 static func stat(id: int, rarity: int, level: int) -> float:
@@ -34,23 +34,23 @@ static func stat(id: int, rarity: int, level: int) -> float:
 static func value_text(item: Dictionary, offset := 0) -> String:
 	var v := stat(item.id,item.rarity,item.level+offset)
 	match item.id:
-		0,2,5,8: return String.num(v/18,2)+" зв."
-		3: return "+"+String.num(v,2)+" с"
-		4: return String.num(v/60,2)+" с"
+		0,2,5,8: return String.num(v/18,2)+Loc.t(" зв.")
+		3: return "+"+String.num(v,2)+Loc.t(" с")
+		4: return String.num(v/60,2)+Loc.t(" с")
 		10: return "+"+String.num(v/36*100,1)+"%"
-		11: return "+"+String.num(v*100,1)+"% · волна "+String.num(roundi(230+700*(v-0.2))/18.0,1)+" зв."
+		11: return "+"+String.num(v*100,1)+Loc.t(" · волна ")+String.num(roundi(230+700*(v-0.2))/18.0,1)+Loc.t(" зв.")
 		_: return "+"+String.num(v*100,1)+"%"
 
 static func detail(item: Dictionary) -> String:
-	var info: String = DESC[item.id]+"  "+value_text(item)
-	if item.id==2: info += (" · ест равных в лоб" if item.rarity==3 else " · в лоб +1")
+	var info: String = Loc.t(DESC[item.id])+"  "+value_text(item)
+	if item.id==2: info += Loc.t(" · ест равных в лоб" if item.rarity==3 else " · в лоб +1")
 	if item.level<5:
-		info += "  →  Ур. %d: "%(item.level+1)+value_text(item,1)
+		info += Loc.tf("  →  Ур. %d: ",[item.level+1])+value_text(item,1)
 		var delta := stat(item.id,item.rarity,item.level+1)-stat(item.id,item.rarity,item.level)
 		match item.id:
-			0,2,5,8: info += " (+"+String.num(delta/18,2)+" зв.)"
-			3: info += " (+"+String.num(delta,2)+" с)"
-			4: info += " ("+String.num(delta/60,2)+" с)"
+			0,2,5,8: info += " (+"+String.num(delta/18,2)+Loc.t(" зв.)")
+			3: info += " (+"+String.num(delta,2)+Loc.t(" с)")
+			4: info += " ("+String.num(delta/60,2)+Loc.t(" с)")
 			10: info += " (+"+String.num(delta/36*100,1)+"%)"
 			_: info += " (+"+String.num(delta*100,1)+"%)"
 	return info
@@ -60,17 +60,19 @@ static func compare_item(d: Dictionary, index: int) -> String:
 	var other: int = d.equipped[floori(a.id/3.0)]
 	if other<0 or other==index or other>=d.inventory.size() or not valid(d.inventory[other]): return ""
 	var b: Dictionary = d.inventory[other]
-	var info: String = "В слоте: "+NAMES[b.id]+" "+value_text(b)+"   |   Этот: "+value_text(a)
+	var info: String = Loc.t("В слоте: ")+Loc.t(NAMES[b.id])+" "+value_text(b)+Loc.t("   |   Этот: ")+value_text(a)
 	if a.id!=b.id:
-		info = "В слоте: "+NAMES[b.id]+" · "+DESC[b.id]+" "+value_text(b)
+		info = Loc.t("В слоте: ")+Loc.t(NAMES[b.id])+" · "+Loc.t(DESC[b.id])+" "+value_text(b)
 		var quality: int = a.rarity-b.rarity
-		return info+("   |   Редкость ▲" if quality>0 else ("   |   Редкость ▼" if quality<0 else "   |   Редкость ="))
+		return info+(Loc.t("   |   Редкость ▲") if quality>0 else (Loc.t("   |   Редкость ▼") if quality<0 else Loc.t("   |   Редкость =")))
 	var diff: int = (a.rarity-b.rarity)*4+a.level-b.level
 	if a.id==2 and (a.rarity==3)!=(b.rarity==3): diff = a.rarity-b.rarity
 	return info+(" ▲" if diff>0 else (" ▼" if diff<0 else " ="))
 
 static func talent(j: int, lv: int) -> String:
-	return ["+%d зв."%(2*lv),"+%d%%"%(6*lv),"+%d%%"%(12*lv),"+%d%%"%(6*lv),"+%.1f с"%(0.3*lv),"+%d%%"%(6*lv)][j]
+	if j==0: return Loc.tf("+%d зв.",[2*lv])
+	if j==4: return Loc.tf("+%.1f с",[0.3*lv])
+	return ["+%d%%"%(2*lv),"+%d%%"%(6*lv),"+%d%%"%(12*lv),"+%d%%"%(6*lv),"+%d%%"%(6*lv),"+%d%%"%(6*lv)][j]
 
 const TYPE := ["НОС","БРОНЯ","ХВОСТ","ЯДРО"]
 const RANK := ["Обычный","Редкий","Эпический","Легендарный"]

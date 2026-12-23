@@ -113,10 +113,13 @@ var mode_notice := ""
 var prologue_from_map := false
 var guide_clock := 0.0
 var guide_style := StyleBoxFlat.new()
+var _lang_mode := ""
 
 func _ready() -> void:
 	get_tree().quit_on_go_back = false
 	save.restore()
+	Loc.apply(str(save.data.settings.get("language","auto")))
+	_lang_mode = Loc.mode
 	base_hub = BaseHub.new()
 	base_hub.setup(save)
 	add_child(base_hub)
@@ -273,6 +276,12 @@ func paint_scene(modulate: Color = Color.WHITE) -> void:
 
 func options_changed() -> void:
 	var opt: Dictionary = save.data.settings
+	var chosen: String = str(opt.get("language","auto"))
+	Loc.apply(chosen)
+	var language_changed: bool = chosen != _lang_mode
+	_lang_mode = Loc.mode
+	if language_changed and base_hub:
+		base_hub.rebuild_texts()
 	tap = opt.tap
 	debug_hud = opt.debug_hud
 	sound.volume = opt.sfx_volume
@@ -873,7 +882,7 @@ func progress_bar() -> void:
 		var x := 261+full*step/90.0
 		var shade := GOLD if total>=step else PALE
 		draw_circle(Vector2(x,47),10,shade)
-		line(str(step)+"★ "+SaveManager.TEASERS[j],261+j*172,90,170,19,shade)
+		line(str(step)+"★ "+Loc.t(SaveManager.TEASERS[j]),261+j*172,90,170,19,shade)
 
 func stamp(x: float, y: float, width: float, won: int) -> void:
 	for j: int in 3:
@@ -894,16 +903,16 @@ func goal_text(i: int, j: int, titan: bool = false) -> String:
 	var energy: int = Mission.titan_value(Mission.NEED[i]) if titan else Mission.NEED[i]
 	match j:
 		0:
-			return "Ур. "+str(Mission.HUNT_LEVEL[i])+" и "+str(kills)+" "+["врагов","срезов хвоста","врагов","срезов хвоста","врагов"][i]
+			return Loc.tf("Ур. %d и %d %s",[Mission.HUNT_LEVEL[i],kills,Loc.t(["врагов","срезов хвоста","врагов","срезов хвоста","врагов"][i])])
 		1:
-			return "Срежь %d вагонов конвоя"%cars
+			return Loc.tf("Срежь %d вагонов конвоя",[cars])
 		2:
-			return "Ур. "+str(Mission.RING_LEVEL[i])+" и "+str(rings)+" колец"
+			return Loc.tf("Ур. %d и %d колец",[Mission.RING_LEVEL[i],rings])
 		3:
-			return "Спаси и проводи %d малышей"%Mission.ESCORT_GOALS[i]
+			return Loc.tf("Спаси и проводи %d малышей",[Mission.ESCORT_GOALS[i]])
 		4:
-			return "Ур. "+str(Mission.WAR_LEVEL[i])+" и "+str(Mission.GUARD_NEED[i])+" энергии Стража"
-	return "Ур. "+str(Mission.WAR_LEVEL[i])+" и "+str(energy)+" энергии портала"
+			return Loc.tf("Ур. %d и %d энергии Стража",[Mission.WAR_LEVEL[i],Mission.GUARD_NEED[i]])
+	return Loc.tf("Ур. %d и %d энергии портала",[Mission.WAR_LEVEL[i],energy])
 
 func map_view() -> void:
 	progress_bar()
@@ -914,7 +923,7 @@ func map_view() -> void:
 			var unlocked := save.open(j*6) or (bool(save.data.titan_mode) and save.titan_unlocked(j))
 			var c := Mission.TINT[j] if unlocked else Color("7a90ac")
 			panel(box,INK.lerp(c,0.11),c)
-			line("БИОМ "+str(j+1),x,188,230,30,c)
+			line(Loc.t("БИОМ ")+str(j+1),x,188,230,30,c)
 			draw_texture_rect(MissionView.TITANS[j],Rect2(x+34,209,162,130),false,Color.WHITE if unlocked else Color("526079"))
 			if not unlocked:
 				lock_at(Vector2(x+115,270))
@@ -925,13 +934,13 @@ func map_view() -> void:
 			for k: int in 6:
 				tally += int(save.data.stage_stars[6*j+k])
 			line(str(tally)+" / 18 ★" if unlocked else "ЗАКРЫТО",x+9,460,212,26,GOLD if unlocked else PALE)
-			line(("Спасён · " if save.data.rescued_mask & (1<<j) else "Спасти · ")+Mission.RESCUE[j],x+9,514,212,23,PALE)
+			line(Loc.t("Спасён · " if save.data.rescued_mask & (1<<j) else "Спасти · ")+Loc.t(Mission.RESCUE[j]),x+8,514,216,22,PALE)
 		line("Пройди этап, чтобы открыть следующий",48,574,790,19,PALE,true)
 		button(PROLOGUE_BOX,"ПРОЛОГ",CYAN,false,22)
 		mode_switch(false)
 	else:
 		var titan_view: bool = bool(save.data.titan_mode) and save.titan_unlocked(sector)
-		line(Mission.BIOME[sector]+"    •    "+Mission.FEATURES[sector],0,160,1280,33)
+		line(Loc.t(Mission.BIOME[sector])+"    •    "+Loc.t(Mission.FEATURES[sector]),0,160,1280,33)
 		for j: int in 6:
 			var id := sector*6+j
 			var box := slot(j)
@@ -970,7 +979,7 @@ func mode_switch(stages: bool) -> void:
 		if not stages:
 			line("×1.5 наград · сложнее",564,626,296,18,RUBY)
 	if on and stages:
-		line("★ Титана: %d / 18"%titan_sector_stars(),0,596,872,18,RUBY)
+		line(Loc.tf("★ Титана: %d / 18",[titan_sector_stars()]),0,596,872,18,RUBY)
 
 func titan_sector_stars() -> int:
 	var total := 0
@@ -989,10 +998,10 @@ func dashboard() -> void:
 		line("›",r.end.x-36,87,32,36,CYAN)
 	insignia(rank,49,32,55)
 	line(RunGoals.RANKS[rank],109,64,257,26,GOLD,true)
-	line(str(d.trophies)+" / "+str(cap)+" кубков" if rank<6 else str(d.trophies)+" кубков",109,94,240,20,PALE,true)
+	line(str(d.trophies)+" / "+str(cap)+Loc.t(" кубков") if rank<6 else str(d.trophies)+Loc.t(" кубков"),109,94,240,20,PALE,true)
 	draw_rect(Rect2(68,108,297,7),Color("2a4366"))
 	draw_rect(Rect2(68,108,297*ratio,7),GOLD)
-	line("ПИЛОТ  •  УР. "+str(d.pilot_level),398,66,300,25,CYAN)
+	line(Loc.t("ПИЛОТ  •  УР. ")+str(d.pilot_level),398,66,300,25,CYAN)
 	line(str(d.xp)+" XP",398,103,300,22,PALE)
 	line("ЗВЁЗДЫ",713,66,204,21,PALE)
 	line(str(save.stars())+" / 90 ★",713,106,204,29,GOLD)
@@ -1005,15 +1014,15 @@ func results_view() -> void:
 	var d := save.data
 	line("ИТОГИ АРЕНЫ",0,90,1280,52,GOLD)
 	panel(Rect2(69,140,1142,349),Color("102340"),CYAN)
-	line("МЕСТО  № "+str(payout.place),94,234,420,53,GOLD)
-	line("Макс. уровень  "+str(payout.best),94,316,420,32)
-	line("Побед  "+str(payout.kills)+"     Контрактов  "+str(payout.contracts),94,404,420,28,PALE)
+	line(Loc.t("МЕСТО  № ")+str(payout.place),94,234,420,53,GOLD)
+	line(Loc.t("Макс. уровень  ")+str(payout.best),94,316,420,32)
+	line(Loc.t("Побед  ")+str(payout.kills)+Loc.t("     Контрактов  ")+str(payout.contracts),94,404,420,28,PALE)
 	line(RunGoals.RANKS[RunGoals.rank_for(d.trophies)],550,225,618,39,CYAN)
-	line("Кубки   %d  (%+d)"%[d.trophies,payout.cups],552,295,615,34,GOLD)
-	line("Монеты  +%d      Опыт  +%d XP"%[payout.coins,payout.xp],552,361,615,29)
-	line("Пилот Ур. %d    •    %d XP"%[d.pilot_level,d.xp],552,426,615,26,PALE)
+	line(Loc.tf("Кубки   %d  (%+d)",[d.trophies,payout.cups]),552,295,615,34,GOLD)
+	line(Loc.tf("Монеты  +%d      Опыт  +%d XP",[payout.coins,payout.xp]),552,361,615,29)
+	line(Loc.tf("Пилот Ур. %d    •    %d XP",[d.pilot_level,d.xp]),552,426,615,26,PALE)
 	if payout.dead:
-		line("Причина: "+payout.last_cause,70,541,1140,29,GOLD)
+		line(Loc.t("Причина: ")+Loc.t(payout.last_cause),70,541,1140,29,GOLD)
 	button(NEXT,"ЕЩЁ РАЗ!",GOLD,true,32)
 
 func spawn_firework_burst(index: int) -> void:
@@ -1196,7 +1205,7 @@ func content() -> void:
 		line("СПАСЁН!",92,514,326,32,GOLD)
 	else:
 		draw_texture_rect(FACES[0 if retry else 1],Rect2(56,145,397,397),false)
-	line("Награды сохранены" if retry else (Mission.RESCUE[i]+" на свободе!" if stage==5 else stage_title(i,stage)+" · Победа!"),510,234,690,39,tint)
+	line(Loc.t("Награды сохранены") if retry else (Loc.t(Mission.RESCUE[i])+Loc.t(" на свободе!") if stage==5 else Loc.t(stage_title(i,stage))+Loc.t(" · Победа!")),510,234,690,39,tint)
 	if payout.get("welcome_gift",false):
 		line("Екатерина прислала ключ! Открой сундук в Ангаре.",510,280,690,23,GOLD)
 	elif boss_win:
@@ -1206,10 +1215,10 @@ func content() -> void:
 		else:
 			line("Отряд возвращается домой — к чаю!",510,314,690,23,PALE)
 	elif stage==5 and played_titan:
-		line("★ Титана: +%d   •   Награда ×1.5"%payout.fresh,510,280,690,24,RUBY)
+		line(Loc.tf("★ Титана: +%d   •   Награда ×1.5",[payout.fresh]),510,280,690,24,RUBY)
 	if retry:
-		line("Причина: "+payout.last_cause,509,278,689,29,GOLD)
-		var phrase: String = TAUNTS[posmod(save.data.losses-1,4)]
+		line(Loc.t("Причина: ")+Loc.t(payout.last_cause),509,278,689,29,GOLD)
+		var phrase: String = Loc.t(TAUNTS[posmod(save.data.losses-1,4)])
 		line(phrase.get_slice("\n",0),509,328,689,30,PALE)
 		line(phrase.get_slice("\n",1),509,368,689,30,PALE)
 		button(SHOP,"В АНГАР!",GOLD,true,30)
@@ -1220,11 +1229,11 @@ func content() -> void:
 		if target>=0:
 			button(SHOP,"НА БАЗУ!" if target==Screen.HOME else "В АНГАР!",GOLD,true,30)
 			badge(SHOP,"!")
-	line("+%d монет      +%d XP      %d кр."%[payout.coins,payout.xp,payout.score],510,426,690,32,GOLD)
+	line(Loc.tf("+%d монет      +%d XP      %d кр.",[payout.coins,payout.xp,payout.score]),510,426,690,32,GOLD)
 	if played_titan:
-		line("Звёзды Титана   %d / 90   •   Новых   +%d" % [save.titan_star_total(),payout.fresh],510,485,690,21,RUBY)
+		line(Loc.tf("Звёзды Титана   %d / 90   •   Новых   +%d",[save.titan_star_total(),payout.fresh]),510,485,690,21,RUBY)
 	else:
-		line("Всего звёзд   %d / 90   •   Бонус за новые   +%d мон."%[save.stars(),payout.fresh*15],510,485,690,21,PALE)
+		line(Loc.tf("Всего звёзд   %d / 90   •   Бонус за новые   +%d мон.",[save.stars(),payout.fresh*15]),510,485,690,21,PALE)
 	var next_label: String = victory_next_label()
 	button(NEXT,next_label,tint,true,34)
 	if save.failed:
@@ -1232,12 +1241,12 @@ func content() -> void:
 
 func victory_title() -> String:
 	if screen==Screen.RETRY:
-		return "СЕГОДНЯ НЕ ТВОЙ ДЕНЬ..."
+		return Loc.t("СЕГОДНЯ НЕ ТВОЙ ДЕНЬ...")
 	if stage==5 and not played_titan:
-		return "СЕЗОН %d ЗАВЕРШЁН!"%(sector+1)
+		return Loc.tf("СЕЗОН %d ЗАВЕРШЁН!",[sector+1])
 	if played_titan:
-		return "ЭТАП ТИТАНА ПРОЙДЕН!"
-	return "ЭТАП ПРОЙДЕН!"
+		return Loc.t("ЭТАП ТИТАНА ПРОЙДЕН!")
+	return Loc.t("ЭТАП ПРОЙДЕН!")
 
 func victory_return_target() -> int:
 	if screen!=Screen.VICTORY or stage>=5:
@@ -1250,12 +1259,12 @@ func victory_return_target() -> int:
 
 func victory_next_label() -> String:
 	if screen==Screen.RETRY:
-		return "ЕЩЁ РАЗ!"
+		return Loc.t("ЕЩЁ РАЗ!")
 	if played_titan:
-		return "К ЭТАПАМ" if stage==5 else "СЛЕДУЮЩИЙ ЭТАП"
+		return Loc.t("К ЭТАПАМ") if stage==5 else Loc.t("СЛЕДУЮЩИЙ ЭТАП")
 	if stage==5:
-		return "К СЕЗОНУ %d  ›"%(sector+2) if sector<4 else "СЛЕДУЮЩИЙ ЭТАП"
-	return "СЛЕДУЮЩИЙ ЭТАП"
+		return Loc.tf("К СЕЗОНУ %d  ›",[sector+2]) if sector<4 else Loc.t("СЛЕДУЮЩИЙ ЭТАП")
+	return Loc.t("СЛЕДУЮЩИЙ ЭТАП")
 
 func stage_star_color(titan_view: bool) -> Color:
 	return RUBY if titan_view else GOLD
@@ -1268,7 +1277,7 @@ func home_content() -> void:
 	if affordable():
 		badge(HANGAR,"!")
 	var found := total_dinos()
-	button(BASE,"ДИНО-БАЗА (%d/10)"%found,GOLD,false,21)
+	button(BASE,Loc.tf("ДИНО-БАЗА (%d/10)",[found]),GOLD,false,21)
 	if dino_alert():
 		badge(BASE,"!")
 	button(REWARDS,"НАГРАДЫ",GOLD,false,21)
@@ -1285,11 +1294,11 @@ func home_content() -> void:
 
 func home_guide_hint() -> Dictionary:
 	if save.stars()==0:
-		return {"rect": CAMPAIGN, "text": "Нажми, чтобы начать первый вылет!"}
+		return {"rect": CAMPAIGN, "text": Loc.t("Нажми, чтобы начать первый вылет!")}
 	if bool(save.data.welcome_gift_done) and int(save.data.free_chests)>0 and save.data.inventory.is_empty():
-		return {"rect": HANGAR, "text": "Екатерина подарила ключ! Открой сундук!"}
+		return {"rect": HANGAR, "text": Loc.t("Екатерина подарила ключ! Открой сундук!")}
 	if int(save.data.rescued_mask)!=0 and int(save.data.active_companion)==-1:
-		return {"rect": BASE, "text": "Выбери боевого Спутника!"}
+		return {"rect": BASE, "text": Loc.t("Выбери боевого Спутника!")}
 	return {}
 
 func guide_box_clear(box: Rect2, target: Rect2) -> bool:
@@ -1329,15 +1338,15 @@ func base_task_modal() -> void:
 	draw_rect(Rect2(-640,-360,2560,1440),Color("050c20e8"))
 	panel(BASE_TASK_PANEL,Color("0b1c38"),GOLD,24)
 	draw_texture_rect_region(base_hub.DECOR,Rect2(344,198,56,56),Rect2(base_task*96,0,96,96))
-	line("ДЕЛО #%d из 15  •  Выполнено: %d / 15"%[base_task+1,base_hub.completed_tasks()],412,236,480,24,GOLD,true)
+	line(Loc.tf("ДЕЛО #%d из 15  •  Выполнено: %d / 15",[base_task+1,base_hub.completed_tasks()]),412,236,480,24,GOLD,true)
 	line(base_hub.TASKS[base_task].title,336,272,600,26,FONT_COLOR,true)
 	var y := 318
 	for row: String in base_hub.desc_lines[base_task]:
 		line(row,336,y,600,22,PALE,true)
 		y += 28
-	var reward: String = "Награда: +40 монет  •  +40 XP"
+	var reward: String = Loc.t("Награда: +40 монет  •  +40 XP")
 	if (base_task+1)%5==0:
-		reward += "  •  +1 Обычный ключ"
+		reward += Loc.t("  •  +1 Обычный ключ")
 	line(reward,336,420,600,22,GOLD,true)
 	line("Дело навсегда оживит Базу тёплыми огнями и деталями.",336,448,600,18,PALE,true)
 	button(BASE_TASK_OK,"ВЫПОЛНИТЬ!",GOLD,true,30)
@@ -1348,14 +1357,14 @@ func season_seen(i: int) -> bool:
 	return (int(save.data.seasons_seen_mask)&(1<<s))!=0 or save.sector_stars(s)>0
 
 func season_start_label() -> String:
-	return "К ЭТАПАМ  ›" if season_seen(sector) else "НАЧАТЬ СЕЗОН  ›"
+	return Loc.t("К ЭТАПАМ  ›" if season_seen(sector) else "НАЧАТЬ СЕЗОН  ›")
 
 func season_intro() -> void:
 	var tint: Color = Mission.TINT[clampi(sector,0,4)]
 	draw_rect(SEASON_BAND,Color("050c20d8"))
 	draw_rect(Rect2(SEASON_BAND.position.x,SEASON_BAND.position.y,SEASON_BAND.size.x,3),Color(tint,intro_alpha))
-	line("СЕЗОН %d · %s"%[clampi(sector,0,4)+1,SEASON_TITLES[clampi(sector,0,4)].split(" — ")[0]],64,636,740,28,Color(GOLD,intro_alpha),true)
-	var parts: PackedStringArray = SEASON_TITLES[clampi(sector,0,4)].split(" — ")
+	var parts: PackedStringArray = Loc.t(SEASON_TITLES[clampi(sector,0,4)]).split(" — ")
+	line(Loc.tf("СЕЗОН %d · %s",[clampi(sector,0,4)+1,parts[0]]),64,636,740,28,Color(GOLD,intro_alpha),true)
 	if parts.size()>1:
 		line(parts[1],64,676,740,23,Color(tint,intro_alpha),true)
 	button(SEASON_START,season_start_label(),tint,true,30)
@@ -1370,12 +1379,12 @@ func final_view() -> void:
 	draw_rect(Rect2(0,560,1280,160),Color(0.02,0.04,0.10,0.88))
 	draw_rect(Rect2(0,560,1280,3),GOLD)
 	line("Леонид:",44,588,300,24,GOLD,true)
-	var rows: PackedStringArray = DEFEAT.split("\n")
+	var rows: PackedStringArray = Loc.t(DEFEAT).split("\n")
 	var y := 612
 	for row: String in rows:
 		line(row,44,y,544,21,FONT_COLOR,true)
 		y += 22
-	line("+%d мон.   +%d XP"%[payout.coins,payout.xp],44,684,544,22,GOLD,true)
+	line(Loc.tf("+%d мон.   +%d XP",[payout.coins,payout.xp]),44,684,544,22,GOLD,true)
 	earned.visible = true
 	earned.position = origin+Vector2(1004,494)*factor
 	earned.scale = Vector2.ONE*factor*0.56
@@ -1387,32 +1396,32 @@ func comic(i: int,tint: Color) -> void:
 	var chapter := i*6+stage
 	var frames: Array = STORIES[chapter]
 	var who: int = frames[card][0]
-	var words: PackedStringArray = frames[card][1].split("\n")
+	var words: PackedStringArray = Loc.t(frames[card][1]).split("\n")
 	var color: Color = [Color("ff8368"),GOLD,CYAN,Color("65bcff"),Color("e797ff"),Color("69ffa4"),Color("ffd491")][who]
-	line("ГЛАВА %d · %s"%[chapter+1,BOOK.TITLES[chapter]],47,76,924,44,tint,true)
+	line(Loc.tf("ГЛАВА %d · %s",[chapter+1,Loc.t(BOOK.TITLES[chapter])]),47,76,924,44,tint,true)
 	panel(Rect2(48,121,407,422),Color("112648"),color,32)
 	draw_texture_rect(FACES[who],Rect2(56+comic_shift*96.0,129,391,391),false)
-	button(Rect2(65,480,373,66),NAMES[who],color,true,29)
+	button(Rect2(65,480,373,66),Loc.t(NAMES[who]),color,true,29)
 	var paper := Color("fff7dd")
 	panel(Rect2(506,139,710,317),paper,color,54)
 	draw_colored_polygon(PackedVector2Array([Vector2(514,248),Vector2(450,299),Vector2(514,303)]),color)
 	draw_colored_polygon(PackedVector2Array([Vector2(522,246),Vector2(458,296),Vector2(522,301)]),paper)
 	for j: int in words.size():
 		line(words[j],537,310+(j-(words.size()-1)*0.5)*57,648,34,INK)
-	line("Кадр %d / %d"%[card+1,frames.size()],507,508,175,25,color)
-	line(goal_text(i,stage,titan_here())+"  •  "+str(Mission.LIMIT_SECONDS[stage])+" с",698,508,518,24,PALE)
+	line(Loc.tf("Кадр %d / %d",[card+1,frames.size()]),507,508,175,25,color)
+	line(goal_text(i,stage,titan_here())+"  •  "+str(Mission.LIMIT_SECONDS[stage])+Loc.t(" с"),698,508,518,24,PALE)
 	button(SKIP,"Пропустить",PALE,false,24)
 	button(NEXT,"ДАЛЕЕ  ›" if card+1<frames.size() else "К ЗАДАЧЕ!",tint,true,33)
 
 func prologue(tint: Color) -> void:
 	var frames: Array = BOOK.PROLOGUE
 	var who: int = frames[card][0]
-	var words: PackedStringArray = frames[card][1].split("\n")
+	var words: PackedStringArray = Loc.t(frames[card][1]).split("\n")
 	var color: Color = [Color("ff8368"),GOLD,CYAN,Color("65bcff"),Color("e797ff"),Color("69ffa4"),Color("ffd491")][who]
 	draw_rect(Rect2(34,20,690,52),Color("050c20b8"))
 	line("ПРОЛОГ · ОТРЯД СОБИРАЕТСЯ",46,58,666,36,tint,true)
 	draw_rect(Rect2(1000,22,246,48),Color("050c20b8"))
-	line("Кадр %d / %d"%[card+1,frames.size()],1004,56,238,26,color)
+	line(Loc.tf("Кадр %d / %d",[card+1,frames.size()]),1004,56,238,26,color)
 	draw_rect(PROLOGUE_BAND,Color(0.02,0.04,0.10,0.86))
 	draw_rect(Rect2(PROLOGUE_BAND.position.x,PROLOGUE_BAND.position.y,PROLOGUE_BAND.size.x,3),Color(color,0.85))
 	var shake := Vector2(sin(alarm_flash*44.0)*9.0,cos(alarm_flash*37.0)*7.0)*alarm_flash
@@ -1420,7 +1429,7 @@ func prologue(tint: Color) -> void:
 	panel(portrait.grow(4),Color("112648"),color,16)
 	draw_texture_rect(FACES[who],portrait,false)
 	panel(Rect2(142,514,280,32),color,color,12)
-	line(NAMES[who],150,537,264,19,INK)
+	line(Loc.t(NAMES[who]),150,537,264,19,INK)
 	var paper := Color("fff7dd")
 	panel(Rect2(142,550,1090,84),paper,color,24)
 	draw_colored_polygon(PackedVector2Array([Vector2(142,584),Vector2(126,592),Vector2(142,602)]),color)
@@ -1438,35 +1447,35 @@ func prologue(tint: Color) -> void:
 func task_card() -> void:
 	var tint: Color = Mission.TINT[sector]
 	var titan: bool = titan_here()
-	line("ЗАДАЧА ЭТАПА %d-%d · %s"%[sector+1,stage+1,Mission.STAGES[stage]],47,92,1180,44,tint,true)
+	line(Loc.tf("ЗАДАЧА ЭТАПА %d-%d · %s",[sector+1,stage+1,Loc.t(Mission.STAGES[stage])]),47,92,1180,44,tint,true)
 	panel(Rect2(48,120,1184,424),Color("102340"),Color("32648c"))
 	line("УСЛОВИЯ ЭТАПА",84,172,500,28,GOLD,true)
 	var goal := ""
 	var extra := ""
 	match stage:
 		0:
-			goal = "Цель «%s»: %d" % [Mission.HUNT_NAMES[sector],Mission.titan_value(Mission.HUNT_KILLS[sector]) if titan else Mission.HUNT_KILLS[sector]]
-			extra = "Уровень: %d" % Mission.HUNT_LEVEL[sector]
+			goal = Loc.tf("Цель «%s»: %d",[Loc.t(Mission.HUNT_NAMES[sector]).capitalize() if Loc.is_en() else Mission.HUNT_NAMES[sector],Mission.titan_value(Mission.HUNT_KILLS[sector]) if titan else Mission.HUNT_KILLS[sector]])
+			extra = Loc.tf("Уровень: %d",[Mission.HUNT_LEVEL[sector]])
 		1:
-			goal = "Срезать вагонов конвоя: %d" % (Mission.titan_value(Mission.CONVOY_CARS[sector]) if titan else Mission.CONVOY_CARS[sector])
-			extra = "Успеть за %d с" % Mission.LIMIT_SECONDS[stage]
+			goal = Loc.tf("Срезать вагонов конвоя: %d",[Mission.titan_value(Mission.CONVOY_CARS[sector]) if titan else Mission.CONVOY_CARS[sector]])
+			extra = Loc.tf("Успеть за %d с",[Mission.LIMIT_SECONDS[stage]])
 		2:
-			goal = "Замкнуть кольцо вокруг врагов: %d" % (Mission.titan_value(Mission.RING_GOALS[sector]) if titan else Mission.RING_GOALS[sector])
-			extra = "Уровень: %d" % Mission.RING_LEVEL[sector]
+			goal = Loc.tf("Замкнуть кольцо вокруг врагов: %d",[Mission.titan_value(Mission.RING_GOALS[sector]) if titan else Mission.RING_GOALS[sector]])
+			extra = Loc.tf("Уровень: %d",[Mission.RING_LEVEL[sector]])
 		3:
-			goal = "Спасти и проводить малышей: %d" % Mission.ESCORT_GOALS[sector]
-			extra = "Успеть за %d с" % Mission.LIMIT_SECONDS[stage]
+			goal = Loc.tf("Спасти и проводить малышей: %d",[Mission.ESCORT_GOALS[sector]])
+			extra = Loc.tf("Успеть за %d с",[Mission.LIMIT_SECONDS[stage]])
 		4:
-			goal = "Собрать энергии до Стража: %d" % Mission.GUARD_NEED[sector]
-			extra = "Уровень: %d · броня Стража: %d" % [Mission.WAR_LEVEL[sector],Mission.GUARD_ARMOR[sector]+(2 if titan else 0)]
+			goal = Loc.tf("Собрать энергии до Стража: %d",[Mission.GUARD_NEED[sector]])
+			extra = Loc.tf("Уровень: %d · броня Стража: %d",[Mission.WAR_LEVEL[sector],Mission.GUARD_ARMOR[sector]+(2 if titan else 0)])
 		_:
-			goal = "Собрать энергии портала: %d" % (Mission.titan_value(Mission.NEED[sector]) if titan else Mission.NEED[sector])
-			extra = "Уровень: %d · броня босса: %d" % [Mission.WAR_LEVEL[sector],Mission.ARMOR[sector]+(2 if titan else 0)]
+			goal = Loc.tf("Собрать энергии портала: %d",[Mission.titan_value(Mission.NEED[sector]) if titan else Mission.NEED[sector]])
+			extra = Loc.tf("Уровень: %d · броня босса: %d",[Mission.WAR_LEVEL[sector],Mission.ARMOR[sector]+(2 if titan else 0)])
 	line("1. "+goal,84,232,1112,31,FONT_COLOR,true)
 	line("2. "+extra,84,286,1112,31,FONT_COLOR,true)
 	line("КАК ВЫПОЛНИТЬ",84,352,1112,28,GOLD,true)
 	line(Mission.TASK_HINTS[stage],84,404,1112,33,FONT_COLOR,true)
-	line("ЛАНДШАФТ БИОМА: "+Mission.FEATURES[sector],84,462,1112,25,CYAN,true)
+	line(Loc.t("ЛАНДШАФТ БИОМА: ")+Loc.t(Mission.FEATURES[sector]),84,462,1112,25,CYAN,true)
 	line("ТИТАН: 3 сердца (4 с Эгидой), броня +2, боты +18%, награда ×1.5." if titan else "3★: сохрани 3 сердца, открой яйцо или уложись во время этапа.",84,512,1112,21,RUBY if titan else PALE,true)
 	button(NEXT,"В БОЙ!",tint,true,36)
 

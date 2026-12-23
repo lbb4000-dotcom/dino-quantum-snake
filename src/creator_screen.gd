@@ -125,7 +125,7 @@ func medallion(p: Vector2,id: int,c: Color) -> void:
 
 func creator_panel() -> void:
 	panel(CREATOR,Color("102541"),GOLD)
-	line("Руководитель проекта — "+AUTHOR.NAME+"  ›",106,CREATOR.get_center().y+8,425,24,GOLD)
+	line(Loc.t("Руководитель проекта — ")+AUTHOR.display_name()+"  ›",106,CREATOR.get_center().y+8,425,24,GOLD)
 	medallion(CREATOR.position+Vector2(33,32),11,GOLD)
 	if medal_alert():
 		badge(CREATOR,"!")
@@ -134,9 +134,9 @@ func creator_view() -> void:
 	var d := save.data
 	var st: Dictionary = d.stats
 	draw_texture_rect(EMBLEM,Rect2(44,14,146,146),false)
-	line("Руководитель и создатель игры — "+AUTHOR.NAME,208,55,TITLE_WIDTH,TITLE_PX,GOLD,true)
-	line("%s    •    Пилот %d/20    •    %d/90 ★    •    Динозавры %d/10"%[RunGoals.RANKS[RunGoals.rank_for(d.trophies)],d.pilot_level,save.stars(),total_dinos()],208,98,732,26,CYAN,true)
-	line("Побед %d   ·   В лоб %d   ·   Боссов %d   ·   Яиц %d   ·   Рекорды  Ур. %d  /  %d очков"%[st.kills,st.head_eats,st.bosses_defeated,st.eggs_cracked,st.best_level,st.best_score],208,140,1020,23,PALE,true)
+	line(Loc.t("Руководитель и создатель игры — ")+AUTHOR.display_name(),208,55,TITLE_WIDTH,TITLE_PX,GOLD,true)
+	line(Loc.tf("%s    •    Пилот %d/20    •    %d/90 ★    •    Динозавры %d/10",[Loc.t(RunGoals.RANKS[RunGoals.rank_for(d.trophies)]),d.pilot_level,save.stars(),total_dinos()]),208,98,732,26,CYAN,true)
+	line(Loc.tf("Побед %d   ·   В лоб %d   ·   Боссов %d   ·   Яиц %d   ·   Рекорды  Ур. %d  /  %d очков",[st.kills,st.head_eats,st.bosses_defeated,st.eggs_cracked,st.best_level,st.best_score]),208,140,1020,23,PALE,true)
 	for j: int in 12:
 		var r := medal_box(j)
 		var x := r.position.x
@@ -146,15 +146,15 @@ func creator_view() -> void:
 		var tint := GOLD if can else (CYAN if got else PALE)
 		panel(r,INK.lerp(tint,0.10),tint,15)
 		medallion(r.position+Vector2(36,36),j,tint)
-		line(MEDALS[j],x+68,y+31,210,21,tint)
-		line("%s  %d/%d"%[HINT[j],mini(progress(j),TARGETS[j]),TARGETS[j]],x+67,y+59,210,18)
-		var prize_name := "+%d мон."%MONEY[j] if MONEY[j] else ("Обычный" if j==8 else "Золотой")
+		line(Loc.t(MEDALS[j]),x+68,y+31,210,21,tint)
+		line(Loc.tf("%s  %d/%d",[Loc.t(HINT[j]),mini(progress(j),TARGETS[j]),TARGETS[j]]),x+67,y+59,210,18)
+		var prize_name := Loc.tf("+%d мон.",[MONEY[j]]) if MONEY[j] else Loc.t("Обычный" if j==8 else "Золотой")
 		line(prize_name,x+6,y+100,104,19,tint)
 		if can:
 			button(Rect2(x+116,y+68,161,45),"ЗАБРАТЬ",GOLD,true,20)
 		else:
 			line("ПОЛУЧЕНО ✓" if got else ("СУНДУК" if not MONEY[j] else "ЗАКРЫТО"),x+114,y+99,164,18,tint)
-	button(ALBUM_BOX,"АЛЬБОМ ЯНЫ (%d/10)"%album_count(),CYAN,false,20)
+	button(ALBUM_BOX,Loc.tf("АЛЬБОМ ЯНЫ (%d/10)",[album_count()]),CYAN,false,20)
 	button(CREDIT_BOX,"ОБ ИГРЕ",GOLD)
 	button(DONATE_BOX,"АРТЁМУ НА МОРОЖЕНОЕ",GOLD,false,22)
 	if updater.store_channel == "rustore":
@@ -179,7 +179,7 @@ func donate_modal() -> void:
 	draw_rect(Rect2(-640,-360,2560,1440),Color("050c20ee"))
 	panel(DONATE_PANEL,INK,GOLD,24)
 	line(DONATE_TITLE,220,224,840,36,GOLD,true)
-	var rows: PackedStringArray = DONATE_TEXT.split("\n")
+	var rows: PackedStringArray = Loc.t(DONATE_TEXT).split("\n")
 	for row_index: int in rows.size():
 		line(rows[row_index],220,284+32*row_index,840,24,PALE,true)
 	if updater.valid_url(donate_url):
@@ -194,9 +194,9 @@ func about_view() -> void:
 	panel(ABOUT_LEFT,Color("102541"),Color("32648c"),24)
 	panel(ABOUT_RIGHT,Color("102541"),Color("32648c"),24)
 	line("КВАНТОВЫЙ ДИНО-ЗМЕЙ: ОТРЯД АРТЁМА",54,58,632,27,GOLD,true)
-	line("Версия %s · бесплатная семейная игра без рекламы"%updater.VERSION,54,90,632,19,CYAN,true)
+	line(Loc.tf("Версия %s · бесплатная семейная игра без рекламы",[updater.VERSION]),54,90,632,19,CYAN,true)
 	line("СОЗДАТЕЛИ",54,128,632,22,GOLD,true)
-	line("Руководитель проекта — "+AUTHOR.NAME,54,160,632,22,FONT_COLOR,true)
+	line(Loc.t("Руководитель проекта — ")+AUTHOR.display_name(),54,160,632,22,FONT_COLOR,true)
 	line("Отряд героев: Командир Артём · Тёма-Щит · Тихомир · Навигатор Яна",54,190,632,17,PALE,true)
 	line("Дино-База: Доктор Екатерина · Профессор Ирина",54,216,632,17,PALE,true)
 	line("Главный изобретатель технозмей: Техно-Гений Леонид",54,242,632,17,PALE,true)
@@ -214,7 +214,7 @@ func about_view() -> void:
 	panel(PHOTO_FRAME,Color("173354"),GOLD,24)
 	draw_texture_rect(CREDITS_ART,PHOTO_RECT,false)
 	draw_rect(PHOTO_RECT,FONT_COLOR,false,3.0)
-	button(ABOUT_ALBUM,"АЛЬБОМ ЯНЫ (%d/10)"%album_count(),CYAN,false,24)
+	button(ABOUT_ALBUM,Loc.tf("АЛЬБОМ ЯНЫ (%d/10)",[album_count()]),CYAN,false,24)
 	button(ABOUT_CREDITS,"ФИНАЛЬНЫЕ ТИТРЫ",GOLD,false,24)
 	line("Семейная игра, сделанная вместе",768,ABOUT_MOTTO_Y,444,19,PALE)
 	line("10 сцен · 5 сезонов · 1 отряд",768,ABOUT_COUNT_Y,444,17,CYAN)

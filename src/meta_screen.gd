@@ -57,7 +57,7 @@ func claim_box(stellar: bool,j: int) -> Rect2:
 func rewards(stellar: bool) -> void:
 	var d := save.data
 	line("ЗВЁЗДНЫЕ СУНДУКИ" if stellar else "ДОРОГА КУБКОВ И ЗВАНИЙ",49,65,653,42,GOLD,true)
-	line(str(save.stars())+" / 90 ★" if stellar else str(d.trophies)+" кубков",694,68,248,27,CYAN)
+	line(str(save.stars())+" / 90 ★" if stellar else str(d.trophies)+Loc.t(" кубков"),694,68,248,27,CYAN)
 	if stellar:
 		line("1★  Победи       2★  Сохрани два сердца       3★  Сохрани три сердца",42,139,1194,31)
 		line("Для 3★ также достаточно открыть яйцо или уложиться во время этапа.",42,191,1194,25,PALE)
@@ -71,7 +71,7 @@ func rewards(stellar: bool) -> void:
 		line(str(SaveManager.MILESTONES[j])+" ★" if stellar else str(RunGoals.CUPS[j]),50,y,125,28,tint)
 		if not stellar:
 			insignia(j,165,y-33,46)
-			line(RunGoals.RANKS[j],220,y-11,285,22,CYAN,true)
+			line(Loc.t(RunGoals.RANKS[j]),220,y-11,285,22,CYAN,true)
 			line(GearCatalog.rank_info(j),220,y+15,776,19,GOLD,true)
 		line(STELLAR[j] if stellar else PRIZES[j],193 if stellar else 516,y if stellar else y-11,815 if stellar else 487,30 if stellar else 24,FONT_COLOR,true)
 		button(r,"ЗАБРАТЬ" if can else ("ПОЛУЧЕНО" if taken else ("СТАРТ" if j==0 and not stellar else "ЗАКРЫТО")),tint,can,22)
@@ -82,22 +82,22 @@ func insignia(r: int, x: float, y: float, w: float) -> void:
 
 func pilot_card() -> void:
 	var d := save.data
-	line("КАРТОЧКА ПИЛОТА   /   УР. "+str(d.pilot_level),55,72,594,44,GOLD,true)
+	line(Loc.t("КАРТОЧКА ПИЛОТА   /   УР. ")+str(d.pilot_level),55,72,594,44,GOLD,true)
 	var full: bool = d.pilot_level==20
-	line("Верховный Командир" if full else "%d / 200 XP  до Ур. %d"%[d.xp%200,d.pilot_level+1],650,70,570,28,CYAN)
+	line(Loc.t("Верховный Командир") if full else Loc.tf("%d / 200 XP  до Ур. %d",[d.xp%200,d.pilot_level+1]),650,70,570,28,CYAN)
 	draw_rect(Rect2(55,99,1165,16),Color("274267"))
 	draw_rect(Rect2(55,99,1165 if full else 1165*(d.xp%200)/200.0,16),CYAN)
-	line("Бонус Пилота: +%d%% к монетам за каждый бой"%((d.pilot_level-1)*2),50,177,1180,29)
-	line("За уровень +2% и 30 монет. За 5, 10, 15 и 20 — Золотой ключ!",50,219,1180,24,PALE)
+	line(Loc.tf("Бонус Пилота: +%d%% к монетам за каждый бой",[(d.pilot_level-1)*2]),50,177,1180,29)
+	line(Loc.t("За уровень +2% и 30 монет. За 5, 10, 15 и 20 — Золотой ключ!"),50,219,1180,24,PALE)
 	for j: int in 10:
 		var lv := page*10+j+1
 		var c := CYAN if lv<=d.pilot_level else (GOLD if lv%5==0 else PALE)
 		var x := 51+(j%5)*238
 		var y := 251+floori(j/5.0)*156
 		panel(Rect2(x,y,222,141),INK.lerp(c,0.10),c)
-		line("УР. "+str(lv)+("  ✓" if lv<=d.pilot_level else ""),x,y+40,222,27,c)
+		line(Loc.t("УР. ")+str(lv)+("  ✓" if lv<=d.pilot_level else ""),x,y+40,222,27,c)
 		line(str((lv-1)*200)+" XP",x,y+79,222,24)
-		line("+30 и ключ" if lv%5==0 else ("Старт" if lv==1 else "+30 монет"),x+6,y+117,210,21,GOLD)
+		line(Loc.t("+30 и ключ" if lv%5==0 else ("Старт" if lv==1 else "+30 монет")),x+6,y+117,210,21,GOLD)
 	button(PREV,"‹  НАЗАД" if page>0 else "‹  УР. 20")
 	button(MORE,"ДАЛЕЕ  ›" if page<1 else "УР. 1  ›")
 	line(str(page+1)+" / 2",687,636,218,29,PALE)
@@ -130,7 +130,7 @@ func dino_alert() -> bool:
 var wallet_text := ""
 
 func balance_text() -> String:
-	wallet_text = str(save.data.coins)+" монет"
+	wallet_text = Loc.tf("%d монет",[save.data.coins])
 	return wallet_text
 
 const WALLET := Rect2(950,44,224,54)

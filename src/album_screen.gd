@@ -218,7 +218,7 @@ func draw_view() -> void:
 		draw_rect(Rect2(0,0,1280,112),Color("050c20d6"))
 		draw_rect(Rect2(0,110,1280,3),Color(tint,0.85))
 		line(TITLES[card],30,42,900,31,GOLD,true)
-		line("Яна: «"+CAPTIONS[card]+"»",30,78,1130,20,PALE,true)
+		line(Loc.t("Яна: «")+Loc.t(CAPTIONS[card])+Loc.t("»"),30,78,1130,20,PALE,true)
 		line("%d / 10"%(card+1),982,56,186,25,tint)
 		button(CLOSE_BOX,"✕",PALE,false,24)
 		button(PREV_BOX,"‹",PALE,false,38)

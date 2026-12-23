@@ -93,7 +93,7 @@ func arsenal() -> void:
 		var c: Color = G.TINT[item.rarity]
 		panel(r,INK.lerp(c,0.38 if k==selected else 0.08),Color.WHITE if k==selected else c,12)
 		icon(GEAR,item.id,r.position+Vector2(42,36),60,c)
-		line(("✓ " if k in d.equipped else "")+"Ур."+str(item.level),r.position.x,r.end.y-10,85,19,c)
+		line(("✓ " if k in d.equipped else "")+Loc.t("Ур.")+str(item.level),r.position.x,r.end.y-10,85,19,c)
 	button(LEFT,"‹",CYAN,false,38)
 	button(RIGHT,"›",CYAN,false,38)
 	line("%d / %d"%[page+1,ceili(d.inventory.size()/8.0)],548,630,166,26)
@@ -104,16 +104,16 @@ func arsenal() -> void:
 	var cost := G.cost(item)
 	var ready := G.group(d,selected).size()==3
 	line(G.NAMES[item.id],457,358,770,36,c,true)
-	line("%s   •   Ур. %d / 5   •   %s"%[G.RANK[item.rarity],item.level,G.TYPE[item.id/3]],457,403,762,24,PALE,true)
+	line(Loc.tf("%s   •   Ур. %d / 5   •   %s",[Loc.t(G.RANK[item.rarity]),item.level,Loc.t(G.TYPE[item.id/3])]),457,403,762,24,PALE,true)
 	line(G.detail(item),457,434,766,22,FONT_COLOR,true)
 	var comparison := G.compare_item(d,selected)
 	line(comparison,457,463,766,21,Color("ff687b") if comparison.ends_with("▼") else CYAN,true)
 	button(EQUIP,"СНЯТЬ" if selected in d.equipped else "НАДЕТЬ",CYAN,true)
-	button(BOOST,"УЛУЧШИТЬ · "+str(cost) if cost>0 else "МАКС. УРОВЕНЬ",GOLD if cost>0 and d.coins>=cost else PALE,false,22)
+	button(BOOST,Loc.t("УЛУЧШИТЬ · ")+str(cost) if cost>0 else "МАКС. УРОВЕНЬ",GOLD if cost>0 and d.coins>=cost else PALE,false,22)
 	button(MERGE,"СЛИЯНИЕ 3→1!",GOLD if ready else PALE,ready,24)
 
 func chest_text(free: int, gold: bool) -> String:
-	return "ОТКРЫТЬ КЛЮЧОМ ×"+str(free) if free else ("ОТКРЫТЬ · 500" if gold else "ОТКРЫТЬ · 200")
+	return Loc.t("ОТКРЫТЬ КЛЮЧОМ ×")+str(free) if free else Loc.t("ОТКРЫТЬ · 500" if gold else "ОТКРЫТЬ · 200")
 
 func open_chest(gold: bool, roll: int = -1) -> bool:
 	var index: int = save.chest(gold,roll)
@@ -144,7 +144,7 @@ func chests() -> void:
 		draw_rect(Rect2(x+257,306,30,33),INK)
 		draw_circle(Vector2(x+272,322),8,c)
 		line("55% редкий · 37% эпик · 8% легенда" if j else "70% обычный · 27% редкий · 3% эпик",x+8,404,528,23)
-		line("+60 XP · Эпик или лучше на 5-м · %d/5"%d.chest_pity if j else "+25 XP за открытие",x+9,444,526,22,PALE)
+		line(Loc.tf("+60 XP · Эпик или лучше на 5-м · %d/5",[d.chest_pity]) if j else Loc.t("+25 XP за открытие"),x+9,444,526,22,PALE)
 		var free: int = d.gold_chests if j else d.free_chests
 		button(Rect2(x+39,466,466,68),chest_text(free,j==1),c,true)
 	line("Реликвии — только в золотом сундуке на ранге эпик и выше",390,627,828,24,GOLD)
@@ -157,7 +157,7 @@ func chests() -> void:
 			draw_line(Vector2(640,266)+v*115,Vector2(640,266)+v*(166 if j%2 else 215),Color(c,0.28),6,true)
 		draw_circle(Vector2(640,266),119,Color(c,0.16))
 		icon(GEAR,item.id,Vector2(640,266),185,c)
-		line(G.RANK[item.rarity].to_upper()+" ПРЕДМЕТ",50,98,1180,42,c)
+		line(Loc.t(G.RANK[item.rarity]).to_upper()+Loc.t(" ПРЕДМЕТ"),50,98,1180,42,c)
 		line(G.NAMES[item.id],100,410,1080,39,c)
 		line(G.detail(item),100,449,1080,25)
 		var comparison := G.compare_item(d,reveal)
@@ -177,12 +177,12 @@ func base_view() -> void:
 		if j==d.active_companion:
 			line("✓",r.position.x+171,r.position.y+36,39,29,GOLD)
 	var owned := bool(d.rescued_mask&(1<<animal))
-	line(G.DINOS[animal]+"    •    Постоянно "+G.PASSIVE[animal],54,486,1172,32,GOLD)
+	line(Loc.t(G.DINOS[animal])+Loc.t("    •    Постоянно ")+Loc.t(G.PASSIVE[animal]),54,486,1172,32,GOLD)
 	line(G.TASK[G.ROLES[animal]],53,539,1174,27)
 	var eggs := 0
 	for j: int in range(5,10):
 		eggs += (d.rescued_mask>>j)&1
-	var hint := "Победи босса %d-6"%(animal+1) if animal<5 else "Взломай Золотое Яйцо в любом бою (спасено %d/5)"%eggs
+	var hint := Loc.tf("Победи босса %d-6",[animal+1]) if animal<5 else Loc.tf("Взломай Золотое Яйцо в любом бою (спасено %d/5)",[eggs])
 	button(PET if owned else Rect2(417,580,796,76),("В ОТРЯДЕ  ✓" if d.active_companion==animal else "В БОЙ!") if owned else hint,CYAN if owned else PALE,owned)
 
 func workshop(base: bool) -> void:
@@ -206,15 +206,15 @@ func workshop(base: bool) -> void:
 				var x := r.position.x
 				panel(r,Color("102541"),CYAN)
 				line(G.TALENTS[j],x,r.position.y+41,377,29,CYAN)
-				line("Сейчас: "+G.talent(j,lv)+(" → Ур. %d: "%(lv+1)+G.talent(j,lv+1) if lv<5 else ""),x,r.position.y+82,377,23)
-				line("Ур. %d/5   •   "%lv+("Улучшить "+str(G.TRAIN[lv]) if lv<5 else "МАКС."),x,r.position.y+129,377,23,GOLD)
+				line(Loc.t("Сейчас: ")+G.talent(j,lv)+(Loc.tf(" → Ур. %d: ",[lv+1])+G.talent(j,lv+1) if lv<5 else ""),x,r.position.y+82,377,23)
+				line(Loc.tf("Ур. %d/5   •   ",[lv])+(Loc.t("Улучшить ")+str(G.TRAIN[lv]) if lv<5 else Loc.t("МАКС.")),x,r.position.y+129,377,23,GOLD)
 		3:
 			for j: int in 8:
 				var r := skin_box(j)
 				var c: Color = G.COLORS[j]
-				var price := str(G.PRICES[j])+" мон."
+				var price := str(G.PRICES[j])+Loc.t(" мон.")
 				if j in [1,2,7]:
-					price += " или "+("2-6" if j==1 else ("3-6" if j==2 else "5-6"))
+					price += Loc.t(" или ")+("2-6" if j==1 else ("3-6" if j==2 else "5-6"))
 				panel(r,INK.lerp(c,0.13),c)
 				line(G.SKINS[j],r.position.x+6,r.position.y+100,266,24)
 				line(("ВЫБРАН ✓" if d.active_skin==j else "ВЫБРАТЬ") if d.unlocked_skins&(1<<j) else price,r.position.x+6,r.end.y-19,266,21,GOLD)
@@ -377,20 +377,20 @@ func presentation() -> void:
 		var v := Vector2.from_angle(j*TAU/30)
 		draw_line(center+v*99,center+v*(131 if j%2 else 176),Color(c,0.36),7,true)
 	draw_circle(center,95,Color(c,0.17))
-	var title := "+%d монет"%prize_coins if prize_coins else ""
+	var title := Loc.tf("+%d монет",[prize_coins]) if prize_coins else ""
 	var sub := ""
 	if prize_item>=0:
 		icon(GEAR,item.id,center,164,c)
-		title = G.NAMES[item.id]
-		sub = G.RANK[item.rarity]+" • "+G.detail(item)
+		title = Loc.t(G.NAMES[item.id])
+		sub = Loc.t(G.RANK[item.rarity])+" • "+G.detail(item)
 		if prize_coins:
-			title += "  +%d монет"%prize_coins
+			title += Loc.tf("  +%d монет",[prize_coins])
 	elif prize_chest:
 		var tint := CYAN if prize_chest==1 else GOLD
 		panel(Rect2(569,195,142,100),INK.lerp(tint,0.35),tint)
 		draw_rect(Rect2(570,231,140,10),tint)
 		draw_circle(center,16,tint)
-		title = ("Обычный сундук" if prize_chest==1 else "Золотой сундук")+(" и "+title if title else "")
+		title = Loc.t("Обычный сундук" if prize_chest==1 else "Золотой сундук")+(Loc.t(" и ")+title if title else "")
 		sub = "Бесплатное открытие во вкладке «Сундуки»"
 	else:
 		draw_texture_rect(preload("res://assets/arena/coin.svg"),Rect2(564,169,152,152),false)

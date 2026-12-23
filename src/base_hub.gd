@@ -117,6 +117,7 @@ var spark_at := Vector2.ZERO
 var phrase_lines: Array = []
 var exchange_lines: Array = []
 var desc_lines: Array = []
+var chip_lines: Array[String] = []
 var bubble_style := StyleBoxFlat.new()
 var chip_style := StyleBoxFlat.new()
 var pulse_style := StyleBoxFlat.new()
@@ -157,18 +158,34 @@ func setup(owner_save: SaveManager) -> void:
 	pulse_style.set_border_width_all(2)
 	bubble_tail = PackedVector2Array([Vector2(BUBBLE.position.x+58,BUBBLE.end.y-2),Vector2(BUBBLE.position.x-20,BUBBLE.end.y+8),Vector2(BUBBLE.position.x+18,BUBBLE.end.y-2)])
 	flame_shape = PackedVector2Array([Vector2(0,12),Vector2(-11,5),Vector2(-8,-3),Vector2(-4,-1),Vector2(0,-17),Vector2(4,-1),Vector2(8,-3),Vector2(11,5)])
+	rebuild_texts()
+	show_behind_parent = true
+
+# Re-shapes every cached line for the current language. Called only from setup
+# and from the Settings language switch in the main menu, never per frame.
+func rebuild_texts() -> void:
+	phrase_lines.clear()
+	exchange_lines.clear()
+	desc_lines.clear()
+	chip_lines.clear()
 	var text_width: int = int(BUBBLE.size.x) - BUBBLE_PAD*2
 	for phrase: String in INTRO_PHRASES:
-		phrase_lines.append(wrap_words(phrase,text_width,17))
+		phrase_lines.append(wrap_words(Loc.t(phrase),text_width,17))
 	for phrase: String in PHRASES:
-		phrase_lines.append(wrap_words(phrase,text_width,17))
+		phrase_lines.append(wrap_words(Loc.t(phrase),text_width,17))
 	for phrase: String in LEONID_PHRASES:
-		phrase_lines.append(wrap_words(phrase,text_width,17))
+		phrase_lines.append(wrap_words(Loc.t(phrase),text_width,17))
 	for task: Dictionary in TASKS:
 		var pair: Array = task.lines
-		exchange_lines.append([wrap_words(pair[0],text_width,17),wrap_words(pair[1],text_width,17)])
-		desc_lines.append(wrap_words(task.desc,600,23))
-	show_behind_parent = true
+		exchange_lines.append([wrap_words(Loc.t(pair[0]),text_width,17),wrap_words(Loc.t(pair[1]),text_width,17)])
+		desc_lines.append(wrap_words(Loc.t(task.desc),600,23))
+	for i: int in TASKS.size():
+		chip_lines.append(Loc.tf("ДЕЛО #%d",[i+1]))
+	exchange = PackedStringArray()
+	exchange_left = 0.0
+	speech_left = 0.0
+	speech_timer = 0.0
+	speech_index = -1
 
 func activate() -> void:
 	visible = true
@@ -322,7 +339,7 @@ func speak() -> void:
 	speech_timer = 0.0
 
 func show_exchange(a: String, b: String) -> void:
-	exchange = PackedStringArray([a,b])
+	exchange = PackedStringArray([Loc.t(a),Loc.t(b)])
 	exchange_left = 5.2
 	speech_left = 0.0
 	speech_timer = 0.0
@@ -549,5 +566,5 @@ func _draw() -> void:
 		pulse_style.border_color = Color(1.0,0.946,0.69,0.35+0.5*pulse)
 		draw_style_box(pulse_style,box.grow(2.0+2.0*pulse))
 		key_icon(Vector2(box.position.x+19,box.get_center().y),15.0,Color("071229"))
-		draw_text_center("ДЕЛО #%d"%(task+1),box.position.x+30,box.get_center().y+5.5,box.size.x-38,15,Color("071229"))
+		draw_text_center(chip_lines[task],box.position.x+30,box.get_center().y+5.5,box.size.x-38,15,Color("071229"))
 

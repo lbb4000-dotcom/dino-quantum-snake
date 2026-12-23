@@ -1,6 +1,7 @@
 extends "res://src/screen.gd"
 signal home
 const ART := preload("res://assets/ui/credits_duo.webp")
+const AUTHOR := preload("res://src/author.gd")
 const TEXT: Array[String] = [
 	"КВАНТОВЫЙ ДИНО-ЗМЕЙ: ОТРЯД АРТЁМА",
 	"Руководитель и главный создатель игры — "+preload("res://src/author.gd").NAME,
@@ -19,7 +20,7 @@ func _ready() -> void:
 	add_child(scroll)
 	for i: int in TEXT.size():
 		var label := Label.new()
-		label.text = TEXT[i]
+		label.text = Loc.t("Руководитель и главный создатель игры — ")+AUTHOR.display_name() if i==1 else Loc.t(TEXT[i])
 		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		label.size.x = 434

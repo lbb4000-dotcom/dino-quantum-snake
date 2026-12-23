@@ -1,9 +1,9 @@
 """Finalize Godot's non-Gradle Android export. Only the unsigned copy changes.
 
 Two release profiles are built from the same code with the same certificate:
-  --profile github   -> build/DinoQuantum-v2.4.3-github.apk  (in-app GitHub updates, writes build/version.json)
-  --profile rustore  -> build/DinoQuantum-v2.4.3-rustore.apk (no self-update endpoint, RuStore reviews)
-  --profile local    -> build/DinoQuantum-v2.4.3.apk
+  --profile github   -> build/DinoQuantum-v2.5.0-github.apk  (in-app GitHub updates, writes build/version.json)
+  --profile rustore  -> build/DinoQuantum-v2.5.0-rustore.apk (no self-update endpoint, RuStore reviews)
+  --profile local    -> build/DinoQuantum-v2.5.0.apk
 The caller must export the matching project.godot release settings before running this tool.
 """
 import argparse
@@ -25,22 +25,22 @@ JAVA = Path(os.environ["JAVA_HOME"]) / "bin"
 BT = Path(os.environ["ANDROID_HOME"]) / "build-tools/34.0.0"
 SIGN = (JAVA / ("java" + EXE), "-jar", BT / "lib/apksigner.jar")
 
-VERSION = "2.4.3"
-CODE = 19
+VERSION = "2.5.0"
+CODE = 20
 TAG = "v" + VERSION
 SIGNER_SHA256 = "94ee52201e698ffb7f0a55eb01e2e0f4e79a9e020d928b81d107bd65f57a739a"
 PACKAGE = "org.dinoquantum.squad"
 DONATE_URL = "https://mamazanuda.ru/dino-snake/"
 RELEASES_REPO = "lbb4000-dotcom/dino-quantum-snake"
 PROFILES = {
-    "local": "DinoQuantum-v2.4.3.apk",
-    "github": "DinoQuantum-v2.4.3-github.apk",
-    "rustore": "DinoQuantum-v2.4.3-rustore.apk",
+    "local": "DinoQuantum-v2.5.0.apk",
+    "github": "DinoQuantum-v2.5.0-github.apk",
+    "rustore": "DinoQuantum-v2.5.0-rustore.apk",
 }
-GITHUB_APK = "DinoQuantum-v2.4.3-github.apk"
+GITHUB_APK = "DinoQuantum-v2.5.0-github.apk"
 GITHUB_MANIFEST_URL = "https://github.com/lbb4000-dotcom/dino-quantum-snake/releases/latest/download/version.json"
-RELEASE_APK_URL = "https://github.com/lbb4000-dotcom/dino-quantum-snake/releases/download/v2.4.3/DinoQuantum-v2.4.3-github.apk"
-NOTES = "Новый яркий ярлык, правовой дисклеймер в «Об игре» и отдельные сборки для GitHub Releases и RuStore."
+RELEASE_APK_URL = "https://github.com/lbb4000-dotcom/dino-quantum-snake/releases/download/v2.5.0/DinoQuantum-v2.5.0-github.apk"
+NOTES = "Полная русская и английская локализация: Авто, Русский или English в Настройках. Свежий взгляд на знакомый отряд!"
 
 def run(*args):
     return subprocess.check_output(args, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),

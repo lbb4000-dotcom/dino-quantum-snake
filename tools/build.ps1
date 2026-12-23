@@ -120,7 +120,7 @@ try {
             [IO.File]::WriteAllBytes($config, $originalBytes)
             Remove-Item Env:RELEASE_APK_URL -ErrorAction SilentlyContinue
         }
-        Write-Host "=== DinoQuantum v2.4.3 build profile: $name ==="
+        Write-Host "=== DinoQuantum v2.5.0 build profile: $name ==="
         Invoke-BuildTool $Godot @('--headless', '--path', $root, '--export-release', 'Android', "$root/build/unsigned.apk")
         Invoke-BuildTool $Python @("$root/tools/package_android.py", '--profile', $name)
         [IO.File]::WriteAllBytes($config, $originalBytes)

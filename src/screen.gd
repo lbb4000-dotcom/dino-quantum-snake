@@ -41,6 +41,7 @@ func panel(r: Rect2, color: Color, outline: Color, radius: int = 18) -> void:
 	draw_style_box(_panel_box,r)
 
 func line(s: String, x: float, y: float, w: float, px: int, color: Color = FONT_COLOR, left: bool = false) -> void:
+	s = Loc.t(s)
 	var font: Font = ThemeDB.fallback_font
 	var width: float = font.get_string_size(s,HORIZONTAL_ALIGNMENT_LEFT,-1,px).x
 	var size: int = mini(px,floori(px*w/maxf(width,1)))

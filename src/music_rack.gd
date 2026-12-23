@@ -56,7 +56,7 @@ func ensure_track(index: int) -> bool:
 		return true
 	var track: AudioStreamOggVorbis = ResourceLoader.load(TRACK_PATHS[index]) as AudioStreamOggVorbis
 	if track==null:
-		push_error("Не удалось загрузить трек "+TRACK_PATHS[index])
+		push_error(Loc.t("Не удалось загрузить трек ")+TRACK_PATHS[index])
 		return false
 	track.loop = index not in ONE_SHOT
 	voices[index].stream = track

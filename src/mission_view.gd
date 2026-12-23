@@ -94,7 +94,7 @@ func sprite(parent: Node, tex: Texture2D, width: float, color: Color) -> Sprite2
 
 func label(parent: Node, text: String, p: Vector2, size: int, color: Color) -> Label:
 	var item := Label.new()
-	item.text = text
+	item.text = Loc.t(text)
 	item.position = p
 	item.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	item.add_theme_font_size_override("font_size",size)
@@ -180,7 +180,7 @@ func setup(m: Mission, canvas: Node, mesh: MultiMesh) -> void:
 		lives.append(life)
 	label(panel,str(m.sector+1)+"-"+str(m.stage+1),Vector2(236,120),23,Color("76fdf1"))
 	biome_label = label(panel,BIOME_SHORT[m.sector],Vector2(150,127),12,Color("ffd76a"))
-	start_banner = label(panel,"СЕЗОН %d · %s — %d-%d" % [m.sector+1,Mission.BIOME[m.sector],m.sector+1,m.stage+1],Vector2(0,34),26,Color("fff1c2"))
+	start_banner = label(panel,Loc.tf("СЕЗОН %d · %s — %d-%d",[m.sector+1,Loc.t(Mission.BIOME[m.sector]),m.sector+1,m.stage+1]),Vector2(0,34),26,Color("fff1c2"))
 	start_banner.size = Vector2(1280,40)
 	start_banner.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	for j: int in 2:
@@ -257,7 +257,7 @@ func build_task(canvas: Node,m: Mission) -> void:
 	inner.polygon = PackedVector2Array([Vector2(196,90),Vector2(1084,90),Vector2(1084,630),Vector2(196,630)])
 	inner.color = Color("0b1c38")
 	task_card.add_child(inner)
-	task_title = label(task_card,"ЗАДАЧА ЭТАПА %d-%d · %s"%[m.sector+1,m.stage+1,Mission.STAGES[m.stage]],Vector2(238,116),33,Color("ffcb58"))
+	task_title = label(task_card,Loc.tf("ЗАДАЧА ЭТАПА %d-%d · %s",[m.sector+1,m.stage+1,Loc.t(Mission.STAGES[m.stage])]),Vector2(238,116),33,Color("ffcb58"))
 	for j: int in 2:
 		var y := 196+64*j
 		task_goal_titles.append(label(task_card,m.goal_title(j),Vector2(244,y),26,Color("8effff")))
@@ -272,7 +272,7 @@ func build_task(canvas: Node,m: Mission) -> void:
 			value.modulate.a = 0
 	task_hint = label(task_card,"КАК ВЫПОЛНИТЬ",Vector2(244,336),22,Color("ffcb58"))
 	label(task_card,Mission.TASK_HINTS[m.stage],Vector2(244,372),27,Color.WHITE)
-	task_feature = label(task_card,"ЛАНДШАФТ БИОМА: "+Mission.FEATURES[m.sector],Vector2(244,430),22,Color("b4d7fa"))
+	task_feature = label(task_card,Loc.t("ЛАНДШАФТ БИОМА: ")+Loc.t(Mission.FEATURES[m.sector]),Vector2(244,430),22,Color("b4d7fa"))
 	label(task_card,"3★: сохрани 3 сердца, открой яйцо или уложись во время этапа.",Vector2(244,474),20,Color("b4d7fa"))
 	strip(task_card,Vector2(440,598),400,76,Color("4fffe1"))
 	task_button_label = label(task_card,"ЛЕТИМ!",Vector2(440,572),34,Color("071229"))

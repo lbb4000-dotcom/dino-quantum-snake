@@ -36,7 +36,7 @@ func setup(layer: CanvasLayer,b: PROFILE) -> void:
 	modal.modulate.a = 0
 	for msg: String in CARD.TITLES:
 		var title := Label.new()
-		title.text = msg
+		title.text = Loc.t(msg)
 		title.add_theme_font_size_override("font_size",45)
 		title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		title.size = Vector2(1280,76)

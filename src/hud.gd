@@ -81,7 +81,7 @@ func setup(input: PilotInput) -> void:
 			aux.close()
 		statm_path = "/proc/self/statm"
 		status_path = "/proc/self/status"
-	ram_label.text = "МБ"
+	ram_label.text = Loc.t("МБ")
 	ram_label.add_theme_font_size_override("font_size",17)
 	ram_label.modulate = GOLD
 	ram_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -114,7 +114,7 @@ func setup(input: PilotInput) -> void:
 	add_child(growth)
 	for title: String in ["ХВОСТ ОТКУШЕН!","В КОЛЬЦО! ×2 ЛУТ!"]:
 		var notice := Label.new()
-		notice.text = title
+		notice.text = Loc.t(title)
 		notice.add_theme_font_size_override("font_size",29)
 		notice.add_theme_constant_override("outline_size",7)
 		notice.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -122,7 +122,7 @@ func setup(input: PilotInput) -> void:
 		notice.modulate = Color(GOLD,0)
 		notices.append(notice)
 		add_child(notice)
-	hit_banner.text = "-1 УРОВЕНЬ!"
+	hit_banner.text = Loc.t("-1 УРОВЕНЬ!")
 	hit_banner.add_theme_font_size_override("font_size", 32)
 	hit_banner.add_theme_color_override("font_color", GOLD)
 	hit_banner.modulate.a = 0.0
@@ -131,7 +131,7 @@ func setup(input: PilotInput) -> void:
 	hit_banner.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	hit_banner.size = Vector2(460,45)
 	add_child(hit_banner)
-	drive.text = "ДРАЙВ ×"
+	drive.text = Loc.t("ДРАЙВ ×")
 	drive.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	drive.add_theme_font_size_override("font_size",20)
 	drive.add_theme_constant_override("outline_size",5)
@@ -153,7 +153,7 @@ func setup(input: PilotInput) -> void:
 	drive.add_child(drive_time)
 	for reason: String in ArenaPowers.CAUSES:
 		var caption_node := Label.new()
-		caption_node.text = reason
+		caption_node.text = Loc.t(reason)
 		caption_node.position = Vector2(0,42)
 		caption_node.size = Vector2(460,40)
 		caption_node.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -166,7 +166,7 @@ func setup(input: PilotInput) -> void:
 		cause_labels.append(caption_node)
 	for text: String in TUTORIAL_TEXTS:
 		var tip := Label.new()
-		tip.text = text
+		tip.text = Loc.t(text)
 		tip.add_theme_font_size_override("font_size",18)
 		tip.add_theme_color_override("font_color",Color.WHITE)
 		tip.add_theme_color_override("font_outline_color",INK)
@@ -177,7 +177,7 @@ func setup(input: PilotInput) -> void:
 		tip.visible = false
 		add_child(tip)
 		tutorial_labels.append(tip)
-	tutorial_success_label.text = TUTORIAL_SUCCESS
+	tutorial_success_label.text = Loc.t(TUTORIAL_SUCCESS)
 	tutorial_success_label.add_theme_font_size_override("font_size",18)
 	tutorial_success_label.add_theme_color_override("font_color",GOLD)
 	tutorial_success_label.add_theme_color_override("font_outline_color",INK)
@@ -252,7 +252,7 @@ func panel(box: Rect2, tint: Color, edge: Color) -> void:
 	draw_style_box(style, box)
 
 func caption(p: Vector2, width: float, text: String, size: int, tint: Color) -> void:
-	draw_string(ThemeDB.fallback_font, p, text, HORIZONTAL_ALIGNMENT_CENTER, width, size, tint)
+	draw_string(ThemeDB.fallback_font, p, Loc.t(text), HORIZONTAL_ALIGNMENT_CENTER, width, size, tint)
 
 func _draw() -> void:
 	if not pilot:

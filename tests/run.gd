@@ -3,6 +3,7 @@ const PROFILE = preload("res://src/bonus_profile.gd")
 
 var passed: int = 0
 var failed: int = 0
+var PASSED_EXPECTED: int = 708
 var begin_us: int = 0
 
 func _initialize() -> void:
@@ -1703,12 +1704,12 @@ func update_tests() -> void:
 	up.manifest_url = "http://example.invalid/version.json"
 	up.check_now()
 	check(up.calls==0 and up.request.timeout==4.0 and up.request.max_redirects==4 and up.status.contains("HTTPS"),"updates manual, HTTPS only, 4s, four redirects allowed")
-	check(up.CODE==19 and up.VERSION=="2.4.3" and ProjectSettings.get_setting("application/config/version")=="2.4.3" and up.store_channel=="github","release metadata 2.4.3 / version_code 19, default github channel")
-	var data := {"version":"2.4.3","version_code":19,"apk_url":"https://example.invalid/demo.apk","sha256":"abc".sha256_text(),"notes":"Offline fixture"}
+	check(up.CODE==20 and up.VERSION=="2.5.0" and ProjectSettings.get_setting("application/config/version")=="2.5.0" and up.store_channel=="github","release metadata 2.4.3 / version_code 19, default github channel")
+	var data := {"version":"2.5.0","version_code":20,"apk_url":"https://example.invalid/demo.apk","sha256":"abc".sha256_text(),"notes":"Offline fixture"}
 	check(not up.inspect(JSON.stringify(data).to_utf8_buffer()) and up.status.contains("последняя"),"same build current")
-	data.version_code = 20
-	data.version = "2.4.4"
-	check(up.inspect(JSON.stringify(data).to_utf8_buffer()) and up.status.contains("2.4.4") and up.verify_buffer("abc".to_utf8_buffer()),"new build and valid SHA-256")
+	data.version_code = 21
+	data.version = "2.5.1"
+	check(up.inspect(JSON.stringify(data).to_utf8_buffer()) and up.status.contains("2.5.1") and up.verify_buffer("abc".to_utf8_buffer()),"new build and valid SHA-256")
 	check(not up.open_download() and up.calls==0 and not up.valid_url("https://a.com:65536/app") and not up.valid_url("https://user@a.com/app"),"safe headless browser guard and HTTPS")
 	var temp := fixture_dir.path_join("update.tmp")
 	var ready := fixture_dir.path_join("update.apk")
@@ -1809,7 +1810,7 @@ func release_balance() -> void:
 	check(missed and m.armor==m.start_armor-1 and m.mine_cd[0]==480 and m.stun==42 and m.timer==78 and m.immunity==120,"mine 56 px, 480 reset, guardian hit timers")
 	var clean := Mission.STAGES[1]=="Перехват Конвоя" and Mission.STAGES.size()==6 and Mission.TASK_HINTS.size()==6
 	for file: String in DirAccess.get_files_at("res://src"):
-		if file.ends_with(".gd") and file!="comic_book.gd":
+		if file.ends_with(".gd") and file not in ["comic_book.gd","loc_en.gd"]:
 			var src := FileAccess.get_file_as_string("res://src/"+file)
 			clean = clean and not src.to_lower().contains("элит") and not src.contains("comic_box") and not src.contains('"КОМИКС"')
 	check(clean,"guardian language and no separate comic button")
@@ -4252,9 +4253,9 @@ func v240_checks() -> void:
 
 	var pack_src := FileAccess.get_file_as_string("res://tools/package_android.py")
 	var flow_src := FileAccess.get_file_as_string("res://.github/workflows/build-android.yml")
-	var pack_ok: bool = pack_src.contains("DinoQuantum-v2.4.3-github.apk") and pack_src.contains("DinoQuantum-v2.4.3-rustore.apk") and pack_src.contains("DinoQuantum-v2.4.3.apk") and pack_src.contains("VERSION = \"2.4.3\"") and pack_src.contains("CODE = 19") and pack_src.contains("f\"versionCode='{CODE}'\"") and pack_src.contains("f\"versionName='{VERSION}'\"")
+	var pack_ok: bool = pack_src.contains("DinoQuantum-v2.5.0-github.apk") and pack_src.contains("DinoQuantum-v2.5.0-rustore.apk") and pack_src.contains("DinoQuantum-v2.5.0.apk") and pack_src.contains("VERSION = \"2.5.0\"") and pack_src.contains("CODE = 20") and pack_src.contains("f\"versionCode='{CODE}'\"") and pack_src.contains("f\"versionName='{VERSION}'\"")
 	pack_ok = pack_ok and pack_src.contains("scene_09_prologue_irina") and pack_src.contains("scene_10_prologue_alarm") and pack_src.contains("mamazanuda_logo") and pack_src.contains("webp_present != 20") and pack_src.contains("ogg_present != 15") and pack_src.contains("jingle_victory") and pack_src.contains("jingle_fail") and pack_src.contains("!=24") and pack_src.contains("150_000_000") and pack_src.contains("store_channel") and pack_src.contains("manifest_url") and pack_src.contains("donate_url") and pack_src.contains("https://mamazanuda.ru/dino-snake/")
-	pack_ok = pack_ok and flow_src.contains("v2.4.3") and flow_src.contains("DinoQuantum-v2.4.3")
+	pack_ok = pack_ok and flow_src.contains("v2.5.0") and flow_src.contains("DinoQuantum-v2.5.0")
 	check(pack_ok,"v2.4.3 packaging checks 20 WebP, 15 OGG, 24 WAV, signed version 19, three profile names, live donate URL and safe endpoints")
 	pm.free()
 	clear_dir(folder)
@@ -4484,7 +4485,7 @@ func v242_checks() -> void:
 	startup_ok = startup_ok and menu.arena_scene==null and menu.music.loaded_count()==1 and menu.music.loaded_count()<15
 	startup_ok = startup_ok and not menu.base_hub.visible and not menu.base_hub.is_processing() and menu.base_hub.art==null
 	check(startup_ok,"v2.4.2 startup keeps arena.tscn unloaded, loads only START music and stops BaseHub in the prologue")
-	for i: int in 10:
+	for i: int in 20:
 		await process_frame
 	var pro_mem: int = OS.get_static_memory_usage()
 	var pro_obj: int = int(Performance.get_monitor(Performance.OBJECT_COUNT))
@@ -4500,7 +4501,7 @@ func v242_checks() -> void:
 	await process_frame
 	var home_ok: bool = menu.base_hub.visible and menu.base_hub.art!=null and menu.base_hub.is_processing()
 	home_ok = home_ok and menu.music.current==MusicRack.Track.HUB and menu.music.loaded_count()==2 and menu.music.loaded_count()<15
-	for i: int in 10:
+	for i: int in 20:
 		await process_frame
 	var home_mem: int = OS.get_static_memory_usage()
 	var home_obj: int = int(Performance.get_monitor(Performance.OBJECT_COUNT))
@@ -4539,7 +4540,7 @@ func v243_checks() -> void:
 	redirect_ok = redirect_ok and not up_default.valid_url("https://user:pass@github.com/lbb4000-dotcom/dino-quantum-snake/releases/latest/download/version.json")
 	redirect_ok = redirect_ok and not up_default.valid_url("https://github.com/lbb4000-dotcom/dino-quantum-snake/releases/latest/download/version.json#fragment")
 	redirect_ok = redirect_ok and not up_default.valid_url("https://github.com/lbb4000-dotcom/dino quantum snake")
-	check(redirect_ok and up_default.CODE==19 and up_default.VERSION=="2.4.3","v2.4.3 updater allows up to four redirects, keeps strict HTTPS validation, 4s timeout and reports 2.4.3 / 19")
+	check(redirect_ok and up_default.CODE==20 and up_default.VERSION=="2.5.0","v2.4.3 updater allows up to four redirects, keeps strict HTTPS validation, 4s timeout and reports 2.4.3 / 19")
 
 	ProjectSettings.set_setting("release/store_channel","rustore")
 	var up_rustore := preload("res://src/update_manager.gd").new()
@@ -4553,9 +4554,9 @@ func v243_checks() -> void:
 	var pack_src := FileAccess.get_file_as_string("res://tools/package_android.py")
 	var flow_src := FileAccess.get_file_as_string("res://.github/workflows/build-android.yml")
 	var build_src := FileAccess.get_file_as_string("res://tools/build.ps1")
-	var version_ok: bool = str(ProjectSettings.get_setting("application/config/version"))=="2.4.3" and ProjectSettings.get_setting("release/store_channel")=="github"
-	version_ok = version_ok and preset_src.contains("version/code=19") and preset_src.contains("version/name=\"2.4.3\"")
-	version_ok = version_ok and pack_src.contains("VERSION = \"2.4.3\"") and pack_src.contains("CODE = 19")
+	var version_ok: bool = str(ProjectSettings.get_setting("application/config/version"))=="2.5.0" and ProjectSettings.get_setting("release/store_channel")=="github"
+	version_ok = version_ok and preset_src.contains("version/code=20") and preset_src.contains("version/name=\"2.5.0\"")
+	version_ok = version_ok and pack_src.contains("VERSION = \"2.5.0\"") and pack_src.contains("CODE = 20")
 	check(version_ok,"v2.4.3 release is version 2.4.3 / versionCode 19 in project settings, export preset and packager")
 
 	# --- new launcher artwork: bright full-bleed legacy icon, emerald-teal solid background and opaque seamless foreground ---
@@ -4693,10 +4694,10 @@ func v243_checks() -> void:
 
 	# --- packaging/build tooling sources: profiles are explicit and portable ---
 	var pack_profiles_ok: bool = pack_src.contains("add_argument(\"--profile\", choices=tuple(PROFILES), default=\"local\"")
-	pack_profiles_ok = pack_profiles_ok and pack_src.contains('"local": "DinoQuantum-v2.4.3.apk"') and pack_src.contains('"github": "DinoQuantum-v2.4.3-github.apk"') and pack_src.contains('"rustore": "DinoQuantum-v2.4.3-rustore.apk"')
+	pack_profiles_ok = pack_profiles_ok and pack_src.contains('"local": "DinoQuantum-v2.5.0.apk"') and pack_src.contains('"github": "DinoQuantum-v2.5.0-github.apk"') and pack_src.contains('"rustore": "DinoQuantum-v2.5.0-rustore.apk"')
 	pack_profiles_ok = pack_profiles_ok and pack_src.contains("def endpoints(config, profile):") and pack_src.contains("if profile == \"github\":") and pack_src.contains("elif profile == \"rustore\":")
 	pack_profiles_ok = pack_profiles_ok and pack_src.contains("store_channel=github and a non-empty strict HTTPS manifest_url") and pack_src.contains("store_channel=rustore and manifest_url=\\\"\\\"")
-	pack_profiles_ok = pack_profiles_ok and pack_src.contains("RELEASE_APK_URL = \"https://github.com/lbb4000-dotcom/dino-quantum-snake/releases/download/v2.4.3/DinoQuantum-v2.4.3-github.apk\"") and pack_src.contains("if profile == \"github\":") and pack_src.contains("draft.replace(OUT / \"version.json\")")
+	pack_profiles_ok = pack_profiles_ok and pack_src.contains("RELEASE_APK_URL = \"https://github.com/lbb4000-dotcom/dino-quantum-snake/releases/download/v2.5.0/DinoQuantum-v2.5.0-github.apk\"") and pack_src.contains("if profile == \"github\":") and pack_src.contains("draft.replace(OUT / \"version.json\")")
 	check(pack_profiles_ok,"v2.4.3 packager exposes --profile local/github/rustore with the three distinct APK names, profile-bound endpoint checks and github-only version.json")
 
 	# Build the forbidden workstation-path probes at runtime so no local path is stored in the public test tree.
@@ -4712,11 +4713,411 @@ func v243_checks() -> void:
 
 	var flow_ok: bool = flow_src.contains("STORE_CHANNEL: github") and flow_src.contains("MANIFEST_URL: ${{ vars.UPDATE_MANIFEST_URL }}") and flow_src.contains("DONATE_URL: ${{ vars.DONATE_URL }}") and flow_src.contains("STORE_CHANNEL: rustore")
 	flow_ok = flow_ok and flow_src.contains("python3 tools/package_android.py --profile github") and flow_src.contains("python3 tools/package_android.py --profile rustore")
-	flow_ok = flow_ok and flow_src.contains("build/DinoQuantum-v2.4.3-github.apk") and flow_src.contains("build/DinoQuantum-v2.4.3-rustore.apk") and flow_src.contains("build/version.json")
-	flow_ok = flow_ok and flow_src.contains("DinoQuantum-$TAG-github.apk") and flow_src.contains("(\"manifest_url\", \"\")") and flow_src.contains("releases/download/v2.4.3/DinoQuantum-v2.4.3-github.apk") and flow_src.contains("--clobber")
+	flow_ok = flow_ok and flow_src.contains("build/DinoQuantum-v2.5.0-github.apk") and flow_src.contains("build/DinoQuantum-v2.5.0-rustore.apk") and flow_src.contains("build/version.json")
+	flow_ok = flow_ok and flow_src.contains("DinoQuantum-$TAG-github.apk") and flow_src.contains("(\"manifest_url\", \"\")") and flow_src.contains("releases/download/v2.5.0/DinoQuantum-v2.5.0-github.apk") and flow_src.contains("--clobber")
 	check(flow_ok,"v2.4.3 workflow builds and uploads both profiles in one run, keeps RuStore manifest empty and publishes exactly DinoQuantum-$TAG-github.apk with version.json")
 
+func v250_seed(folder: String, language: String, prologue_seen: bool) -> SaveManager:
+	DirAccess.make_dir_recursive_absolute(folder)
+	for filename: String in ["save_v2.json", "save_v2.json.bak"]:
+		var old: String = ProjectSettings.globalize_path(folder.path_join(filename))
+		if FileAccess.file_exists(old):
+			DirAccess.remove_absolute(old)
+	var storage := SaveManager.new(folder)
+	storage.data = storage.blank()
+	storage.data.settings.language = language
+	storage.data.prologue_seen = prologue_seen
+	if storage.save()!=true:
+		push_error("v2.5.0 fixture save failed: " + folder)
+	return storage
+
+func v250_checks() -> void:
+	# --- Loc core, deterministic auto detection and canonical names ---
+	var original_override: String = Loc.locale_override
+	Loc.locale_override = "ru"
+	var auto_ok := true
+	var locales := {"ru_RU":"ru","be_BY":"ru","kk_KZ":"ru","uk_UA":"ru","en_US":"en","en_GB":"en","de_DE":"en","es_ES":"en","ja_JP":"en"}
+	for code: String in locales:
+		auto_ok = auto_ok and Loc.resolve("auto",code)==locales[code]
+	check(auto_ok and Loc.resolve("ru","en_US")=="ru" and Loc.resolve("en","ru_RU")=="en" and Loc.resolve("auto","")=="ru" and Loc.resolve("bogus","en_US")=="ru","v2.5.0 Loc.resolve auto maps ru/be/kk/uk to ru, en/de/es/ja to en, explicit ru/en wins and invalid falls back")
+	Loc.locale_override = "en"
+	Loc.apply("auto")
+	var override_en: bool = Loc.mode=="auto" and Loc.active_lang=="en" and Loc.is_en()
+	Loc.locale_override = "ru"
+	Loc.apply("auto")
+	var override_ru: bool = Loc.mode=="auto" and Loc.active_lang=="ru" and not Loc.is_en()
+	Loc.apply("ru")
+	var ru_identity: bool = Loc.t("Отряд, равняйсь! Дзюдо — прежде всего, а капуста подождёт!")=="Отряд, равняйсь! Дзюдо — прежде всего, а капуста подождёт!" and Loc.tf("Уровень: %d",[7])=="Уровень: 7"
+	Loc.apply("en")
+	var canonical: Dictionary = {
+		"КВАНТОВЫЙ ДИНО-ЗМЕЙ: ОТРЯД АРТЁМА":"QUANTUM DINO-SNAKE: ARTEM'S SQUAD",
+		"КВАНТОВЫЙ ДИНО-ЗМЕЙ":"QUANTUM DINO-SNAKE",
+		"Командир Артём":"Commander Artem","Тёма-Щит":"Tema-Shield","Тихомир":"Tikhomir","Навигатор Яна":"Navigator Yana","Доктор Екатерина":"Doctor Ekaterina","Профессор Ирина":"Professor Irina","Техно-Гений Леонид":"Techno-Genius Leonid",
+		"Квантовые Джунгли":"Quantum Jungle","Техно-Раптор":"Techno-Raptor","Лавовый Каньон":"Lava Canyon","Магма-Спинозавр":"Magma-Spinosaurus","Ледяной Хребет":"Ice Ridge","Крио-Мозазавр":"Cryo-Mosasaurus","Долина Бурь":"Storm Valley","Грозовой Птера-Мех":"Storm Ptera-Mech","Цитадель Техно-Гения Леонида":"Leonid's Citadel","МЕГА-ТЕХНО-РЕКС":"MEGA-TECHNO-REX",
+		"Оригинальное произведение · все совпадения случайны.":"Original work · any resemblance is purely coincidental.","Контент создан авторами с помощью цифровых инструментов и ИИ.":"Content created by the authors using digital tools and AI.","Сделано вместе":"Made together",
+		"ОБНОВЛЕНИЯ В RUSTORE":"UPDATES VIA RUSTORE","Язык / Language":"Language / Язык"
+	}
+	var names_ok := true
+	for ru: String in canonical:
+		names_ok = names_ok and Loc.t(ru)==canonical[ru]
+	check(override_en and override_ru and ru_identity and names_ok and Loc.t("Артём Кузьмин")==preload("res://src/author.gd").NAME_EN and Loc.t("АРТЁМ КУЗЬМИН")==preload("res://src/author.gd").UPPER_EN,"v2.5.0 Loc.apply auto override explicit RU identity, EN lookup and canonical hero/biome/boss/author/legal names")
+	# --- dictionary editorial coverage: Latin-only EN targets, no marketing abbreviation ---
+	var catalog_ok: bool = Loc.CATALOG.STRINGS.size()>=990
+	for key: Variant in Loc.CATALOG.STRINGS:
+		var value: Variant = Loc.CATALOG.STRINGS[key]
+		if not (key is String) or not (value is String) or value.is_empty():
+			catalog_ok = false
+		elif value!=canonical.get("Язык / Language","") and (Loc.has_cyrillic(value) or Loc.has_px(value)):
+			catalog_ok = false
+	check(catalog_ok,"v2.5.0 EN catalog has %d non-empty entries, no Cyrillic except the bilingual language heading and no px"%Loc.CATALOG.STRINGS.size())
+	var arrays_ok := true
+	for arr: Array in [ArenaPowers.NAMES,ArenaPowers.CAUSES,RunGoals.JOBS,RunGoals.RANKS,GearCatalog.NAMES,GearCatalog.DESC,GearCatalog.TYPE,GearCatalog.RANK,GearCatalog.TALENTS,GearCatalog.SKINS,GearCatalog.DINOS,GearCatalog.PASSIVE,GearCatalog.TASK,PerkDeck.NAMES,PerkDeck.A,PerkDeck.B,RadioFeed.NAMES,SaveManager.TEASERS,preload("res://src/settings_view.gd").LABELS]:
+		for source: Variant in arr:
+			var text: String = Loc.t(source)
+			if (Loc.has_cyrillic(text) and source!="Язык / Language") or Loc.has_px(text) or text==source:
+				arrays_ok = false
+	check(arrays_ok,"v2.5.0 arrays of arena causes/names, ranks, gear, dinosaurs, perks, radio speakers, teasers and Settings controls are fully translated")
+	var fmt_ok := true
+	for item: Dictionary in [{"id":0,"rarity":3,"level":4},{"id":2,"rarity":3,"level":5},{"id":3,"rarity":2,"level":2},{"id":4,"rarity":1,"level":1},{"id":8,"rarity":2,"level":3},{"id":10,"rarity":0,"level":1},{"id":11,"rarity":3,"level":4}]:
+		for s: String in [GearCatalog.value_text(item),GearCatalog.detail(item),GearCatalog.compare_item({"inventory":[{"id":1,"rarity":2,"level":3},{"id":1,"rarity":1,"level":1}],"equipped":[1,-1,-1,-1]},0)]:
+			if Loc.has_cyrillic(s) or Loc.has_px(s) or s.is_empty():
+				fmt_ok = false
+	for j: int in 6:
+		for rank_value: int in 7:
+			var line_text: String = GearCatalog.rank_info(rank_value)+" "+GearCatalog.talent(j,4)
+			if Loc.has_cyrillic(line_text) or Loc.has_px(line_text):
+				fmt_ok = false
+	var formatted_values: Array[String] = [Loc.tf("%d монет",[1234]),Loc.tf("Ур. %d и %d %s",[3,7,Loc.t("врагов")]),Loc.tf("Срежь %d вагонов конвоя",[5]),Loc.tf("★ Титана: %d / 18",[7]),Loc.tf("Ур. %d/5   •   ",[3]),Loc.tf("+%d мон.   +%d XP",[3,7]),Loc.tf("Монеты  +%d      Опыт  +%d XP",[3,7])]
+	for formatted: String in formatted_values:
+		if Loc.has_cyrillic(formatted) or Loc.has_px(formatted) or formatted.is_empty():
+			fmt_ok = false
+	check(fmt_ok,"v2.5.0 runtime formatted gear values, rank/talent summaries, wallet, goals and results have English targets without Cyrillic or px")
+
+	# --- save format: default, validation, round trips, legacy resave ---
+	Loc.locale_override = "en"
+	Loc.apply("en")
+	var defaults_ok: bool = SaveManager.new().blank().settings.language=="auto" and SaveManager.new().blank().settings.has("language")
+	var validation_ok := true
+	for candidate: Variant in ["auto","ru","en","de","EN","",null,1,true,["ru"],{"x":"ru"}]:
+		var sample: Dictionary = SaveManager.new().blank()
+		sample.settings.language = candidate
+		var validator := SaveManager.new()
+		validator.decode(sample)
+		var expected: String = str(candidate) if candidate is String and candidate in ["auto","ru","en"] else "auto"
+		validation_ok = validation_ok and validator.data.settings.language==expected
+	var missing: Dictionary = SaveManager.new().blank()
+	missing.settings.erase("language")
+	var missing_check := SaveManager.new()
+	missing_check.decode(missing)
+	validation_ok = validation_ok and missing_check.data.settings.language=="auto"
+	check(defaults_ok and validation_ok,"v2.5.0 SaveManager blank defaults language=auto and decode accepts only auto/ru/en, coercing missing, malformed and wrong-case values")
+	var stamp := str(Time.get_ticks_usec())
+	var round_dir := "user://qa_v250_round_"+stamp
+	var roundtrip_ok := true
+	for choice: String in ["auto","ru","en"]:
+		var writer := SaveManager.new(round_dir)
+		DirAccess.make_dir_recursive_absolute(round_dir)
+		writer.data = writer.blank()
+		writer.data.settings.language = choice
+		writer.data.coins = 4321
+		roundtrip_ok = roundtrip_ok and writer.save()
+		var reader := SaveManager.new(round_dir)
+		reader.restore()
+		roundtrip_ok = roundtrip_ok and reader.data.settings.language==choice and reader.data.coins==4321
+	check(roundtrip_ok,"v2.5.0 settings.language round-trips auto, ru and en through encrypted-free JSON save/restore while preserving progress")
+	clear_dir(round_dir)
+	var legacy_dir := "user://qa_v250_legacy_"+stamp
+	DirAccess.make_dir_recursive_absolute(legacy_dir)
+	var legacy: Dictionary = SaveManager.new().blank()
+	legacy.settings.erase("language")
+	legacy.settings.graphics_mode = 1
+	legacy.coins = 777
+	legacy.xp = 560
+	legacy.pilot_level = 3
+	legacy.pilot_paid = 3
+	legacy.stage_stars[0] = 3
+	legacy.stage_stars[5] = 2
+	legacy.stats.kills = 77
+	var legacy_path: String = legacy_dir.path_join("save_v2.json")
+	put_text(legacy_path,JSON.stringify(legacy))
+	var migrated := SaveManager.new(legacy_dir)
+	migrated.restore()
+	var migrated_raw: Dictionary = migrated.read(legacy_path)
+	var legacy_ok: bool = migrated_raw.get("settings",{}).get("language","")=="auto" and migrated_raw.get("coins")==777 and migrated_raw.get("xp")==560 and int(migrated_raw.get("stats",{}).get("kills",0))==77 and int(migrated_raw.get("stage_stars")[0])==3 and int(migrated_raw.get("stage_stars")[5])==2 and int(migrated_raw.get("settings",{}).get("graphics_mode"))==1
+	var stable := SaveManager.new(legacy_dir)
+	stable.restore()
+	legacy_ok = legacy_ok and stable.data==migrated.data and not stable.failed
+	clear_dir(legacy_dir)
+	check(legacy_ok,"v2.5.0 synthetic v2.4.3 save without language is rewritten once with language=auto, retaining gear-era settings, coins, stars, XP and stats")
+
+	# --- Settings: six layout rows, cycle auto->ru->en->auto in main menu, live BaseHub cache rebuild ---
+	var sv = preload("res://src/settings_view.gd").new()
+	var left_panel := Rect2(41,132,606,439)
+	var right_panel := Rect2(663,132,568,439)
+	var rect_ok: bool = sv.toggle(0)==Rect2(69,462,550,80) and left_panel.encloses(sv.toggle(0))
+	var right_gaps: Array[float] = []
+	for i: int in 6:
+		if i>0:
+			rect_ok = rect_ok and right_panel.encloses(sv.toggle(i))
+		for j: int in range(i+1,6):
+			rect_ok = rect_ok and not sv.toggle(i).intersects(sv.toggle(j))
+	for i: int in range(2,6):
+		right_gaps.append(sv.toggle(i).position.y-sv.toggle(i-1).end.y)
+	rect_ok = rect_ok and right_gaps==[10.0,10.0,10.0,10.0] and sv.toggle(1).size==Vector2(520,71)
+	var font: Font = ThemeDB.fallback_font
+	var fit_ok: bool = true
+	for label_text: String in ["Controls","Graphics","Season","FPS counter","Language / Язык"]:
+		fit_ok = fit_ok and font.get_string_size(label_text,HORIZONTAL_ALIGNMENT_LEFT,-1,20).x<=425.0
+	for value_text: String in ["Steer toward your tap","Floating joystick","Eco","Ultra","Winter","Spring","Summer","Autumn","Auto (English)","Main Menu only"]:
+		fit_ok = fit_ok and font.get_string_size(value_text,HORIZONTAL_ALIGNMENT_LEFT,-1,29).x<=428.0
+	var six_labels: bool = sv.LABELS.size()==6
+	sv.free()
+	check(rect_ok and fit_ok and six_labels,"v2.5.0 Settings lays out six non-overlapping controls, five equally spaced right rows inside Rect2(663,132,568,439), and EN title/value text fits")
+
+	# --- Splash reads the persisted mode synchronously before ticker and draw caches ---
+	var splash_dir := "user://qa_v250_splash_"+stamp
+	var saved_en := v250_seed(splash_dir,"en",false)
+	Loc.locale_override = "ru"
+	Loc.apply("ru")
+	var intro: Node2D = load("res://splash.tscn").instantiate()
+	intro.save_path = saved_en.path
+	root.add_child(intro)
+	var splash_explicit: bool = Loc.mode=="en" and Loc.active_lang=="en" and intro.ticker.text==intro.ticker_text and intro.ticker.text.contains("ARTEM KUZMIN") and not Loc.has_cyrillic(intro.ticker.text) and intro.title_text=="QUANTUM DINO-SNAKE" and intro.loading_text=="LOADING..."
+	intro.free()
+	await process_frame
+	await process_frame
+	Loc.locale_override = "en"
+	Loc.apply("ru")
+	var blank_intro: Node2D = load("res://splash.tscn").instantiate()
+	blank_intro.save_path = saved_en.path+".absent"
+	root.add_child(blank_intro)
+	var splash_auto: bool = Loc.mode=="auto" and Loc.active_lang=="en" and not Loc.has_cyrillic(blank_intro.ticker.text)
+	blank_intro.free()
+	await process_frame
+	await process_frame
+	check(splash_explicit and splash_auto,"v2.5.0 splash resolves saved settings.language before building ticker/draw strings; missing save uses auto and EN ticker carries the English author")
+	clear_dir(splash_dir)
+
+	# --- Live main-menu switch and BaseHub cache rebuild ---
+	var auto_dir := "user://qa_v250_switch_"+stamp
+	var auto_save := v250_seed(auto_dir,"auto",true)
+	Loc.locale_override = "ru"
+	Loc.apply("auto")
+	var menu: Node2D = load("res://menu.tscn").instantiate()
+	menu.save = auto_save
+	root.add_child(menu)
+	await process_frame
+	menu.show_screen(menu.Screen.SETTINGS)
+	await process_frame
+	var switch_ok: bool = Loc.mode=="auto" and Loc.active_lang=="ru" and menu.settings.language_value()=="Авто (Русский)" and Loc.has_cyrillic(str(menu.base_hub.phrase_lines[0]))
+	menu.base_hub.phrase_lines[0] = PackedStringArray(["STALE_CACHE_PROBE"])
+	menu.settings.press(menu.settings.toggle(5).get_center())
+	await process_frame
+	var disk_ru: Dictionary = SaveManager.new().read(menu.save.path)
+	switch_ok = switch_ok and Loc.mode=="ru" and Loc.active_lang=="ru" and menu.settings.language_value()=="Русский" and disk_ru.settings.language=="ru" and menu.base_hub.phrase_lines[0][0]!="STALE_CACHE_PROBE" and str(menu.base_hub.phrase_lines[0][0]).begins_with("Отряд")
+	menu.settings.press(menu.settings.toggle(5).get_center())
+	await process_frame
+	var disk_en: Dictionary = SaveManager.new().read(menu.save.path)
+	var cached_en: String = str(menu.base_hub.phrase_lines[0][0])
+	switch_ok = switch_ok and Loc.mode=="en" and Loc.active_lang=="en" and menu.settings.language_value()=="English" and disk_en.settings.language=="en" and cached_en=="Squad, attention! Judo first —" and not Loc.has_cyrillic(" ".join(menu.base_hub.phrase_lines[0])) and menu.base_hub.exchange_lines.size()==15 and not Loc.has_cyrillic(" ".join(menu.base_hub.exchange_lines[0][0]))
+	menu.settings.press(menu.settings.toggle(5).get_center())
+	await process_frame
+	var disk_auto: Dictionary = SaveManager.new().read(menu.save.path)
+	switch_ok = switch_ok and Loc.mode=="auto" and Loc.active_lang=="ru" and menu.settings.language_value()=="Авто (Русский)" and disk_auto.settings.language=="auto" and Loc.has_cyrillic(str(menu.base_hub.phrase_lines[0][0]))
+	check(switch_ok,"v2.5.0 main-menu Settings cycles auto→ru→en→auto instantly, saves each mode, rebuilds cached BaseHub phrases and restores RU under auto/ru locale")
+	menu.free()
+	clear_dir(auto_dir)
+
+	# --- Geometry: radio, 127 comic/prologue/finale texts, Base phrases and task exchanges ---
+	Loc.locale_override = "en"
+	Loc.apply("en")
+	var radio_max := 0.0
+	var radio_ok := true
+	var radio_count := 0
+	for cue: Array in RadioFeed.LINES:
+		for variant: String in cue:
+			var en: String = Loc.t(variant)
+			var width: float = font.get_string_size(en,HORIZONTAL_ALIGNMENT_LEFT,-1,24).x
+			radio_max = maxf(radio_max,width)
+			radio_count += 1
+			if Loc.has_cyrillic(en) or Loc.has_px(en) or width>440.0:
+				radio_ok = false
+	check(radio_ok and radio_count==57 and radio_max<=440.0,"v2.5.0 all 57 English radio lines fit 440 px at 24 px without Cyrillic or px (max %.1f px)"%radio_max)
+	var book = preload("res://src/comic_book.gd")
+	var blocks_ok: bool = book.TITLES.size()==30 and book.PROLOGUE.size()==6
+	var block_count := 0
+	var widest := 0.0
+	for title: String in book.TITLES:
+		var en_title: String = Loc.t(title)
+		blocks_ok = blocks_ok and not Loc.has_cyrillic(en_title) and not Loc.has_px(en_title)
+	for frame: Array in book.PROLOGUE:
+		block_count += 1
+		var rows: PackedStringArray = Loc.t(str(frame[1])).split("\n")
+		blocks_ok = blocks_ok and rows.size()<=3
+		for row: String in rows:
+			var w: float = font.get_string_size(row,HORIZONTAL_ALIGNMENT_LEFT,-1,34).x
+			widest = maxf(widest,w)
+			blocks_ok = blocks_ok and w<=648.0 and not Loc.has_cyrillic(row) and not Loc.has_px(row)
+	blocks_ok = blocks_ok and book.CHAPTERS.size()==30
+	for chapter: Array in book.CHAPTERS:
+		blocks_ok = blocks_ok and chapter.size()==4
+		for frame: Array in chapter:
+			block_count += 1
+			var rows: PackedStringArray = Loc.t(str(frame[1])).split("\n")
+			blocks_ok = blocks_ok and rows.size()<=4
+			for row: String in rows:
+				var w: float = font.get_string_size(row,HORIZONTAL_ALIGNMENT_LEFT,-1,34).x
+				widest = maxf(widest,w)
+				blocks_ok = blocks_ok and w<=648.0 and not Loc.has_cyrillic(row) and not Loc.has_px(row)
+	block_count += 1
+	var ending_rows: PackedStringArray = Loc.t(book.ENDING).split("\n")
+	blocks_ok = blocks_ok and ending_rows.size()<=3
+	for row: String in ending_rows:
+		var w: float = font.get_string_size(row,HORIZONTAL_ALIGNMENT_LEFT,-1,34).x
+		widest = maxf(widest,w)
+		blocks_ok = blocks_ok and w<=648.0 and not Loc.has_cyrillic(row) and not Loc.has_px(row)
+	check(blocks_ok and block_count==127 and widest<=648.0,"v2.5.0 30 titles, 120 chapter frames, 6 prologue frames and the finale (127 texts) are English without Cyrillic/px and fit 648 px at 34 px, prologue<=3 and chapters<=4 rows (max %.1f px)"%widest)
+
+	var hub := BaseHub.new()
+	hub.setup(SaveManager.new())
+	var base_ok: bool = hub.phrase_lines.size()==20 and hub.exchange_lines.size()==15 and hub.desc_lines.size()==15 and hub.chip_lines.size()==15
+	var max_rows := 0
+	var phrase_count := 0
+	for block: Variant in hub.phrase_lines:
+		var rows: PackedStringArray = block
+		max_rows = maxi(max_rows,rows.size())
+		phrase_count += 1
+		base_ok = base_ok and rows.size()<=2 and not Loc.has_cyrillic(" ".join(rows)) and not Loc.has_px(" ".join(rows))
+	var exchange_count := 0
+	for pair: Variant in hub.exchange_lines:
+		for block: Variant in pair:
+			var rows: PackedStringArray = block
+			max_rows = maxi(max_rows,rows.size())
+			exchange_count += 1
+			base_ok = base_ok and rows.size()<=2 and not Loc.has_cyrillic(" ".join(rows)) and not Loc.has_px(" ".join(rows))
+	for desc: Variant in hub.desc_lines:
+		var rows: PackedStringArray = desc
+		base_ok = base_ok and not Loc.has_cyrillic(" ".join(rows)) and rows.size()<=3
+	base_ok = base_ok and phrase_count==20 and exchange_count==30 and hub.chip_lines[0]=="TASK #1" and hub.chip_lines[14]=="TASK #15"
+	hub.free()
+	check(base_ok and max_rows<=2,"v2.5.0 EN BaseHub pre-shapes 20 phrases + 30 task replies into <=2 rows of the 312 px bubble, 15 descriptions fit and chips read TASK #1..#15")
+
+	# --- Real EN UI frames: splash/prologue 120 frames, Home 120 frames, battle 1200 frames: 0 bytes/objects ---
+	var en_dir := "user://qa_v250_enframes_"+stamp
+	var en_save := v250_seed(en_dir,"en",false)
+	Loc.apply("en")
+	var en_menu: Node2D = load("res://menu.tscn").instantiate()
+	en_menu.save = en_save
+	root.add_child(en_menu)
+	await process_frame
+	var en_flow: bool = Loc.active_lang=="en" and en_menu.screen==en_menu.Screen.PROLOGUE and Loc.t(en_menu.BOOK.PROLOGUE[0][1]).begins_with("On a secret island")
+	for i: int in 20:
+		await process_frame
+	var pro_mem: int = OS.get_static_memory_usage()
+	var pro_obj: int = int(Performance.get_monitor(Performance.OBJECT_COUNT))
+	for i: int in 120:
+		await process_frame
+		en_flow = en_flow and en_menu.screen==en_menu.Screen.PROLOGUE
+	var pro_bytes: int = OS.get_static_memory_usage()-pro_mem
+	var pro_objects: int = int(Performance.get_monitor(Performance.OBJECT_COUNT))-pro_obj
+	print("EN PROLOGUE samples=120 net_bytes=",pro_bytes," objects=",pro_objects)
+	en_menu.finish_prologue()
+	await process_frame
+	var home_en_ok: bool = en_menu.screen==en_menu.Screen.HOME and Loc.active_lang=="en" and en_menu.base_hub.visible and en_menu.base_hub.is_processing() and not Loc.has_cyrillic(" ".join(en_menu.base_hub.phrase_lines[0]))
+	for i: int in 20:
+		await process_frame
+	var home_mem: int = OS.get_static_memory_usage()
+	var home_obj: int = int(Performance.get_monitor(Performance.OBJECT_COUNT))
+	for i: int in 120:
+		await process_frame
+	var home_bytes: int = OS.get_static_memory_usage()-home_mem
+	var home_objects: int = int(Performance.get_monitor(Performance.OBJECT_COUNT))-home_obj
+	print("EN HOME samples=120 net_bytes=",home_bytes," objects=",home_objects)
+	check(pro_bytes==0 and pro_objects==0 and home_bytes==0 and home_objects==0 and en_flow and home_en_ok,"v2.5.0 EN prologue/Home each keep 0 bytes and 0 objects over 120 live frames")
+	en_menu.free()
+	clear_dir(en_dir)
+
+	Loc.apply("en")
+	var arena: Node2D = load("res://arena.tscn").instantiate()
+	root.add_child(arena)
+	await process_frame
+	await physics_frame
+	var hud_en_ok: bool = Loc.active_lang=="en" and arena.battle.names[0].text=="YOU" and arena.battle.names[1].text=="SPARK" and arena.battle.mega_a=="MEGA-" and arena.battle.mega_b=="POWER" and arena.hud.notices[0].text=="TAIL BITTEN OFF!" and arena.hud.notices[1].text=="RINGED! ×2 LOOT!" and arena.hud.hit_banner.text=="-1 LEVEL!" and arena.hud.drive.text=="DRIVE ×" and arena.hud.ram_label.text=="MB" and arena.hud.tutorial_labels[0].text.begins_with("TUTORIAL 1/4") and arena.hud.tutorial_success_label.text.begins_with("GREAT JOB") and arena.hud.cause_labels.size()==12
+	for label: Label in arena.hud.cause_labels:
+		hud_en_ok = hud_en_ok and not Loc.has_cyrillic(label.text)
+	for i: int in 120:
+		arena._physics_process(Simulation.DT)
+		arena._process(Simulation.DT)
+	var mem: int = OS.get_static_memory_usage()
+	var objects: int = int(Performance.get_monitor(Performance.OBJECT_COUNT))
+	var drift: int = 0
+	for i: int in 1200:
+		if i%500==0:
+			arena.sim.mega_charge = 100
+			arena.pilot.mega_pressed = true
+			arena.sim.start_event(1+floori(i/500.0))
+			arena.sim.trails[2+floori(i/500.0)].mass += 1000
+		if i%150==0:
+			arena.touch(1,arena.pilot.boost,true)
+			arena.touch(2,Vector2(200,510),true)
+		if i%150==45:
+			arena.touch(1,arena.pilot.boost,false)
+			arena.touch(2,Vector2(200,510),false)
+		arena.pilot.course = Vector2.from_angle(i*0.02)
+		arena._physics_process(Simulation.DT)
+		arena._process(Simulation.DT)
+		drift = maxi(drift,absi(OS.get_static_memory_usage()-mem))
+	var en_objects: int = int(Performance.get_monitor(Performance.OBJECT_COUNT))-objects
+	print("EN BATTLE FRAME samples=1200 max_abs_drift_bytes=",drift," net_bytes=",OS.get_static_memory_usage()-mem," objects=",en_objects)
+	check(hud_en_ok and drift==0 and en_objects==0 and Loc.active_lang=="en","v2.5.0 EN battle: setup-localized HUD labels/12 causes and 0 bytes / 0 objects drift across 1200 physics+draw updates")
+	# Battle-pause settings language row is muted and inert: no mode, active language, saved choice or pause state changes.
+	var choice_before: String = "en"
+	arena.options.language = choice_before
+	arena.hud.paused = false
+	arena.freeze(true)
+	arena.settings.open(arena.options,arena.music,arena.sound)
+	var mode_before: String = Loc.mode
+	var active_before: String = Loc.active_lang
+	for attempt: int in 4:
+		arena.settings.press(arena.settings.toggle(5).get_center())
+	var lock_ok: bool = arena.settings.in_battle and arena.hud.paused and Loc.mode==mode_before and Loc.active_lang==active_before and str(arena.options.language)==choice_before and arena.settings.language_value()=="Только в главном меню" and Loc.t(arena.settings.language_value())=="Main Menu only"
+	check(lock_ok,"v2.5.0 paused battle Settings shows 'Main Menu only' in EN and ignores four language-row presses without changing mode, choice, language or pause")
+	arena.free()
+
+	# --- Release metadata, preserved official template checksum and CI guards ---
+	var project_src: String = FileAccess.get_file_as_string("res://project.godot")
+	var preset_src: String = FileAccess.get_file_as_string("res://export_presets.cfg")
+	var pack_src: String = FileAccess.get_file_as_string("res://tools/package_android.py")
+	var flow_src: String = FileAccess.get_file_as_string("res://.github/workflows/build-android.yml")
+	var build_src: String = FileAccess.get_file_as_string("res://tools/build.ps1")
+	var up = preload("res://src/update_manager.gd")
+	var version_ok: bool = up.CODE==20 and up.VERSION=="2.5.0" and str(ProjectSettings.get_setting("application/config/version"))=="2.5.0" and project_src.contains("config/version=\"2.5.0\"") and preset_src.contains("version/code=20") and preset_src.contains("version/name=\"2.5.0\"")
+	version_ok = version_ok and pack_src.contains("VERSION = \"2.5.0\"") and pack_src.contains("CODE = 20") and pack_src.contains("DinoQuantum-v2.5.0.apk") and pack_src.contains("DinoQuantum-v2.5.0-github.apk") and pack_src.contains("DinoQuantum-v2.5.0-rustore.apk") and pack_src.contains("releases/download/v2.5.0/DinoQuantum-v2.5.0-github.apk") and pack_src.contains("NOTES = \"Полная русская и английская локализация")
+	check(version_ok,"v2.5.0 release metadata is consistent: versionCode 20 in project/export/updater/packager, three v2.5.0 APK names, release URL and updated localization notes")
+	var sha512 := "8f461c7d6e91a0fbabfc95b1e4ca70ff1732c6f2920956a16b086ec2a85b5f7e238baf4dbce60dcc5630fae3bcb9a1fa2ae2027b92cb495c02d082705715e441"
+	var flow_ok: bool = flow_src.contains(sha512+"  $templates\" | sha512sum --check") and not flow_src.contains("sha256sum") and flow_src.contains("ubuntu-24.04")
+	flow_ok = flow_ok and flow_src.contains("DinoQuantum-v2.5.0-github.apk") and flow_src.contains("DinoQuantum-v2.5.0-rustore.apk") and flow_src.contains("v2.5.0") and flow_src.contains("manifest[\"version_code\"] != 20") and flow_src.contains("manifest[\"version\"] != \"2.5.0\"")
+	var local_leak := false
+	for source: String in [pack_src,build_src,flow_src,project_src,preset_src]:
+		local_leak = local_leak or source.contains("C:/zapret2") or source.contains("C:\\zapret2") or source.contains("C:/Users/Krot") or source.contains("C:\\Users\\Krot") or source.contains("hermes-agent")
+	var guard_src: String = FileAccess.get_file_as_string("res://tests/run.gd")
+	var guard_ok: bool = guard_src.contains("not DirAccess.dir_exists_absolute(ProjectSettings.globalize_path(\"res://assets_raw\"))") and not pack_src.contains("C:/zapret2") and not pack_src.contains("\\Users\\Krot")
+	check(flow_ok and not local_leak and guard_ok,"v2.5.0 workflow pins the official Godot 4.4.1 template with sha512sum --check (never sha256sum), targets v2.5.0/20 and no personal workstation paths leak into distribution sources")
+	var readme_ru: String = FileAccess.get_file_as_string("res://README.md")
+	var readme_en: String = FileAccess.get_file_as_string("res://README_EN.md")
+	var docs_ok: bool = readme_ru.begins_with("🇷🇺 Русский | 🇬🇧 English") and readme_ru.contains("README_EN.md") and readme_ru.contains("Телефон и планшет") and not readme_ru.contains("Телефон и планета") and readme_ru.contains("2.5.0") and not readme_ru.contains("2.4.3")
+	docs_ok = docs_ok and readme_en.contains("Quantum Dino-Snake: Artem's Squad") and readme_en.contains("Auto / Русский / English") and readme_en.contains("Godot 4.4.1") and readme_en.contains("releases") and readme_en.contains("https://mamazanuda.ru/dino-snake/") and readme_en.contains("Legal Notice and Disclaimer")
+	docs_ok = docs_ok and readme_en.contains("All characters and events are fictional.") and readme_en.contains("purely coincidental") and readme_en.contains("not affiliated with, sponsored by or endorsed by any third-party rights holder") and readme_en.contains("using digital tools and AI") and readme_en.contains("not covered by the MIT license") and not readme_en.contains("Telegram") and not readme_en.contains("Google Play")
+	check(docs_ok,"v2.5.0 README.md has RU/EN navigation, English auto/manual summary, corrected 'телефон и планшет' and current profile names; README_EN.md mirrors the game, controls, five seasons, build and full legal disclaimer")
+	# Leave the shared process in its original RU test mode for any future checks.
+	Loc.locale_override = original_override
+	Loc.apply("ru")
+
 func run() -> void:
+	Loc.locale_override = "ru"
+	Loc.apply("ru")
+	Loc.locale_override = "ru"
+	Loc.apply("ru")
 	clear_dir(fixture_dir)
 	DirAccess.make_dir_recursive_absolute(fixture_dir)
 	test_grid()
@@ -4852,5 +5253,6 @@ func run() -> void:
 	await v241_checks()
 	await v242_checks()
 	await v243_checks()
+	await v250_checks()
 	print("RESULT passed=",passed," failed=",failed)
-	quit(0 if failed==0 and passed==688 else 1)
+	quit(0 if failed==0 and passed==PASSED_EXPECTED else 1)

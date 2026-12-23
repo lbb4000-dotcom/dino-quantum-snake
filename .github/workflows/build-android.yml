@@ -92,7 +92,7 @@ jobs:
         env:
           RELEASE_KEYSTORE_B64: ${{ secrets.RELEASE_KEYSTORE_B64 }}
           DINO_PASS: ${{ secrets.RELEASE_KEYSTORE_PASS }}
-          RELEASE_APK_URL: "https://github.com/${{ github.repository }}/releases/download/v2.4.3/DinoQuantum-v2.4.3-github.apk"
+          RELEASE_APK_URL: "https://github.com/${{ github.repository }}/releases/download/v2.5.0/DinoQuantum-v2.5.0-github.apk"
         run: |
           set -euo pipefail
           umask 077
@@ -145,11 +145,11 @@ jobs:
           python3 tools/package_android.py --profile rustore
       - uses: actions/upload-artifact@v4
         with:
-          name: DinoQuantum-v2.4.3
+          name: DinoQuantum-v2.5.0
           if-no-files-found: error
           path: |
-            build/DinoQuantum-v2.4.3-github.apk
-            build/DinoQuantum-v2.4.3-rustore.apk
+            build/DinoQuantum-v2.5.0-github.apk
+            build/DinoQuantum-v2.5.0-rustore.apk
             build/version.json
       - name: Publish tagged GitHub APK and manifest
         if: startsWith(github.ref, 'refs/tags/v')
@@ -166,8 +166,8 @@ jobs:
           manifest = json.loads(Path("build/version.json").read_text(encoding="utf-8"))
           tag = os.environ["TAG"]
           expected = f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/releases/download/{tag}/DinoQuantum-{tag}-github.apk"
-          if manifest["version"] != "2.4.3" or manifest["version_code"] != 19:
-              raise SystemExit("version.json does not describe 2.4.3 / 19")
+          if manifest["version"] != "2.5.0" or manifest["version_code"] != 20:
+              raise SystemExit("version.json does not describe 2.5.0 / 20")
           if manifest["apk_url"] != expected:
               raise SystemExit(f"version.json apk_url {manifest['apk_url']} does not match release asset {expected}")
           asset = Path("build") / f"DinoQuantum-{tag}-github.apk"

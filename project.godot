@@ -2,7 +2,7 @@ config_version=5
 
 [application]
 config/name="Квантовый Дино-Змей"
-config/version="2.4.3"
+config/version="2.5.0"
 run/main_scene="res://splash.tscn"
 run/max_fps=60
 config/features=PackedStringArray("4.4", "GL Compatibility")

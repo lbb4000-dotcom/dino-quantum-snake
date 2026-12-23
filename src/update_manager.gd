@@ -1,8 +1,8 @@
 extends Node
 
 signal status_changed
-const CODE := 19
-const VERSION := "2.4.3"
+const CODE := 20
+const VERSION := "2.5.0"
 const OFFLINE := "Нет подключения к сети — игра работает офлайн"
 const BAD_HASH := "Контрольная сумма неверна. Обновление отменено."
 const MAX_BYTES := 150000000
@@ -27,7 +27,7 @@ func _ready() -> void:
 	request.request_completed.connect(completed)
 
 func say(message: String) -> void:
-	status = message
+	status = Loc.t(message)
 	status_changed.emit()
 
 func valid_url(url: String) -> bool:
@@ -62,12 +62,12 @@ func inspect(body: PackedByteArray) -> bool:
 		say("Описание обновления не прошло проверку")
 		return false
 	if int(n)<=CODE:
-		say("У вас последняя версия "+VERSION)
+		say(Loc.t("У вас последняя версия ")+VERSION)
 		return false
 	sha = d.sha256.to_lower()
 	apk_url = d.apk_url
 	notes = d.notes.replace("\n"," ").left(90)
-	say("Доступна версия "+d.version)
+	say(Loc.t("Доступна версия ")+d.version)
 	return true
 
 func matches(digest: String) -> bool:

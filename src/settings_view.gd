@@ -6,7 +6,8 @@ const SEASON = preload("res://src/season_manager.gd")
 const GEAR_ICON = preload("res://assets/arena/gear_ui.svg")
 const DONE := Rect2(442,595,396,80)
 const KEYS := ["music_volume","sfx_volume"]
-const LABELS := ["Вибрация","Управление","Графика","Сезон","Счётчик FPS"]
+const LABELS := ["Вибрация","Управление","Графика","Сезон","Счётчик FPS","Язык / Language"]
+const LANG_CYCLE := {"auto":"ru","ru":"en","en":"auto"}
 const GRAPHICS := ["Авто","Эконом","Ультра"]
 var in_battle := false
 var opt: Dictionary
@@ -30,7 +31,20 @@ func step_box(i: int, add: bool) -> Rect2:
 	return Rect2(549 if add else 69,219+140*i,70,70)
 
 func toggle(i: int) -> Rect2:
-	return Rect2(69,462,550,80) if i==0 else Rect2(687,66+i*98,520,84)
+	if i==0:
+		return Rect2(69,462,550,80)
+	# Five equal rows with equal 10 px gaps, 22 px inset top and bottom of the right panel.
+	return Rect2(687,154+(i-1)*81,520,71)
+
+func language_value() -> String:
+	if in_battle:
+		return "Только в главном меню"
+	var chosen: String = str(opt.get("language","auto"))
+	if chosen=="ru":
+		return "Русский"
+	if chosen=="en":
+		return "English"
+	return "Авто (Русский)" if Loc.active_lang=="ru" else "Auto (English)"
 
 func update_value() -> void:
 	opt.music_muted = opt.music_volume<=0.001
@@ -83,8 +97,17 @@ func press(p: Vector2,id: int = 0) -> void:
 			continue
 		audio.cue(ArenaPowers.Sound.UI)
 		return
-	for i: int in 5:
+	for i: int in 6:
 		if toggle(i).has_point(p):
+			if i==5:
+				if in_battle:
+					return
+				var chosen: String = str(opt.get("language","auto"))
+				opt.language = LANG_CYCLE.get(chosen,"ru")
+				Loc.apply(opt.language)
+				update_value()
+				audio.cue(ArenaPowers.Sound.UI)
+				return
 			match i:
 				0: opt.vibration = not opt.vibration
 				1: opt.tap = not opt.tap
@@ -137,12 +160,14 @@ func _draw() -> void:
 			draw_line(start,knob,c,11,true)
 		draw_circle(knob,17,c)
 		draw_circle(knob,9,INK)
-	var values := ["Вкл" if opt.vibration else "Выкл","Куда нажал — туда летит" if opt.tap else "Плавающий джойстик",GRAPHICS[opt.graphics_mode],SEASON.NAMES[opt.season_mode],"Вкл" if opt.debug_hud else "Выкл"]
-	for i: int in 5:
+	var values := ["Вкл" if opt.vibration else "Выкл","Куда нажал — туда летит" if opt.tap else "Плавающий джойстик",GRAPHICS[opt.graphics_mode],SEASON.NAMES[opt.season_mode],"Вкл" if opt.debug_hud else "Выкл",language_value()]
+	for i: int in range(1,6):
 		var r := toggle(i)
 		var c := GOLD if i==3 else CYAN
+		if i==5 and in_battle:
+			c = Color("6e89a4")
 		panel(r,Color("112c49"),Color("346182"))
-		line(LABELS[i],r.position.x+22,r.position.y+28,425,20,PALE,true)
-		line(values[i],r.position.x+22,r.position.y+64,428,29,c,true)
-		line("›",r.end.x-59,r.position.y+55,47,43,c)
+		line(LABELS[i],r.position.x+22,r.position.y+24,425,20,PALE,true)
+		line(values[i],r.position.x+22,r.position.y+56,428,28 if i==5 else 29,c,true)
+		line("›",r.end.x-59,r.position.y+47,47,40,c)
 	button(DONE,"ГОТОВО",CYAN,true,30)
