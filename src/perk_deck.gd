@@ -110,6 +110,8 @@ func strike(s: ArenaPowers,m: Mission,radius: float) -> void:
 					best = dist
 					target = i+16
 	for i: int in range(1,s.actors):
+		if not s.is_active(i):
+			continue
 		if s.trails[i].level+s.bonus.gap>s.trails[0].level or kills[i]:
 			continue
 		var dist := p.distance_squared_to(s.trails[i].body[0])
@@ -134,6 +136,8 @@ func traps(s: ArenaPowers,pool: Mission.Actors,blast: bool) -> void:
 			continue
 		pool.left[j] -= 1
 		for i: int in range(1,s.actors):
+			if not s.is_active(i):
+				continue
 			if s.trails[i].body[0].distance_squared_to(pool.xy[j])<=radius*radius:
 				slows[i] = 90
 				if blast or s.trails[i].level+s.bonus.gap<=s.trails[0].level:

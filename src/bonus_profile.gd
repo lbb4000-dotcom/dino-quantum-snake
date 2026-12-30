@@ -23,10 +23,14 @@ var skin := 0
 var companion := -1
 var role := -1
 var rescued := 0
+# DEF-20: highest season (0..4) whose Golden Egg may yield a seasonal egg dinosaur in arena play.
+# Derived strictly from campaign progress: stages 0-5 -> season 0, 6-11 -> 1, ... 24-29 -> 4.
+var max_egg_season := 0
 
 func _init(d: Dictionary = {}) -> void:
 	if d.is_empty():
 		return
+	max_egg_season = clampi(floori(int(d.unlocked_stage) / 6.0), 0, 4)
 	var t: Array = d.talents
 	var r := RunGoals.rank_for(d.trophies)
 	start_mass += 2*t[0]

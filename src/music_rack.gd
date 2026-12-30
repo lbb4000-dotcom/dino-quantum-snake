@@ -150,6 +150,14 @@ func stop_jingle() -> void:
 		levels[jingle_voice] = 0.0
 		jingle_voice = -1
 
+static func tournament_track(biome: int) -> int:
+	match clampi(biome,0,4):
+		0: return Track.JUNGLE
+		1: return Track.LAVA
+		2: return Track.ICE
+		3: return Track.STORM
+		_: return Track.FINAL
+
 func battle(index: int, boss: bool) -> void:
 	if boss:
 		select(Track.FINAL if index==4 else Track.BOSS)

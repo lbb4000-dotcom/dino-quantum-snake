@@ -1,5 +1,6 @@
 extends "res://src/screen.gd"
 signal exit_requested
+signal prologue_requested
 
 const SCENES: Array[String] = [
 	"res://assets/scenes/scene_01_base_hub.webp",
@@ -43,6 +44,7 @@ const CARD_H := 232.0
 const GAP_X := 18.0
 const GAP_Y := 14.0
 const BACK_BOX := Rect2(48,638,260,58)
+const PROLOGUE_BOX := Rect2(924,638,308,58)
 const CLOSE_BOX := Rect2(1186,14,68,52)
 const PREV_BOX := Rect2(18,310,64,100)
 const NEXT_BOX := Rect2(1198,310,64,100)
@@ -175,6 +177,11 @@ func press(p: Vector2) -> void:
 			audio.cue(ArenaPowers.Sound.UI)
 		exit_requested.emit()
 		return
+	if PROLOGUE_BOX.has_point(p):
+		if audio:
+			audio.cue(ArenaPowers.Sound.UI)
+		prologue_requested.emit()
+		return
 	if save == null:
 		return
 	for i: int in 10:
@@ -210,6 +217,7 @@ func draw_grid() -> void:
 			locked_icon(Vector2(r.position.x+r.size.x*0.5,r.position.y+160))
 			line(HINTS[i],r.position.x+10,r.position.y+214,r.size.x-20,16,PALE)
 	button(BACK_BOX,"‹ НАЗАД",PALE,false,22)
+	button(PROLOGUE_BOX,"ПЕРЕСМОТРЕТЬ ПРОЛОГ ›",GOLD,true,22)
 
 func draw_view() -> void:
 	var card := album_view

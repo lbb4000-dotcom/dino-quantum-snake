@@ -522,6 +522,13 @@ func damage(sim: ArenaPowers, reason: int) -> bool:
 	if sim.mega_ticks:
 		sim.boss_hit_this_mega = true
 	armor -= 1
+	var fx_slot: int = (sim.fx_head + sim.fx_count) % ArenaPowers.FX_QUEUE_CAP
+	if sim.fx_count < ArenaPowers.FX_QUEUE_CAP:
+		sim.fx_count += 1
+	else:
+		sim.fx_head = (sim.fx_head + 1) % ArenaPowers.FX_QUEUE_CAP
+	sim.fx_pos[fx_slot] = boss
+	sim.fx_kind[fx_slot] = ArenaPowers.FloatText.ARMOR_HIT
 	sim.bounty(10,5)
 	sim.trigger_drive()
 	sim.trigger_hitstop(3,0.16,0.045)
@@ -739,6 +746,13 @@ func turrets(sim: ArenaPowers) -> void:
 			sim.scatter(sim.crystal,base,90,8,1)
 			sim.battle_money += 15
 			sim.charge(15,true)
+			var fx_slot: int = (sim.fx_head + sim.fx_count) % ArenaPowers.FX_QUEUE_CAP
+			if sim.fx_count < ArenaPowers.FX_QUEUE_CAP:
+				sim.fx_count += 1
+			else:
+				sim.fx_head = (sim.fx_head + 1) % ArenaPowers.FX_QUEUE_CAP
+			sim.fx_pos[fx_slot] = base
+			sim.fx_kind[fx_slot] = ArenaPowers.FloatText.TURRET
 			sim.sound_mask |= (1<<ArenaPowers.Sound.SHATTER)|(1<<ArenaPowers.Sound.BOOM)
 			sim.trigger_drive()
 			sim.trigger_hitstop(3,0.15,0.04)

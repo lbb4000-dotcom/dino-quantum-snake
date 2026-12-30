@@ -4,18 +4,21 @@
 
 A free, ad-free family game for Android and PC. A squad of heroes and quantum dinosaur-snakes stands against the techno-snakes of Techno-Genius Leonid: steer your snake around the arena, collect crystals, grow, defeat enemies and bosses, rescue dinosaurs and bring the squad together.
 
-Built with **Godot 4.4.1** (GDScript, GL Compatibility renderer, 60 FPS). This repository contains the source code, scenes, shaders, tests and prepared game assets. Original illustration sources, signing keys and local build artifacts are not included in Git.
+Built with **Godot 4.4.1** (GDScript, GL Compatibility renderer, 60 FPS). This repository contains the source code, scenes, shaders, tests and prepared game assets. Original illustration sources, signing keys and local build artifacts are not included in Git. Current release: **2.6.0** (versionCode 21) with Russian and English localization, the Quantum Tournament, the upgraded Hangar and allocation-free battle effects.
 
 ## What's inside
 
-- A story-driven Prologue, the Campaign, final credits and a heartwarming finale for the whole family.
+- A story-driven Prologue, the Campaign, final credits and a heartwarming finale for the whole family. The Prologue can be replayed from the Season Map, About and Yana's Album; after finishing or skipping it, the game returns to the screen it was opened from.
 - **Full bilingual localization.** Every screen, comic panel, radio line, Base phrase and tutorial is available in Russian and natural English. On first launch the game follows your device language automatically; you can also choose **Auto / Русский / English** manually under **Main Menu → Settings → Language / Язык**. The language switch is available in the main menu; during a battle pause it is intentionally locked to keep the fight stable.
 - A growing snake that collects crystals and energy, dashes, unleashes Mega Power and picks up perks.
-- Guardians, bosses, Titan Mode and the Free Arena with bots.
+- Guardians, bosses, Titan Mode and the **Quantum Tournament** on the Free Arena: 15 snakes, five biomes and three phases — RUSH, CUT and FINAL. The arena ring closes in, bots are eliminated and the strongest survivor earns the Arena Champion title and crown. A win pays coins, cups and XP; every third consecutive win grants a bonus key, while a defeat resets the streak.
+- The upgraded **Hangar**: an RPG workshop with a large Dino-Snake schematic and four slots (Snout, Armor, Tail, Core). Click a module or really drag it with the mouse or a finger onto the matching snake slot; hints show what will be equipped, replaced or removed. Chests, talents, skins and rewards live next door. The schematic is redrawn as an angular red-gold T-Rex with no cartoon lips or worm: the active skin drives the main colour, a cyan energy crest runs along the neck and back, a gold jaw plate and white teeth read clearly in profile, and two-segment engineering callouts with double-ring socket markers are drawn above the silhouette to the armour, snout, tail and chest reactor.
+- **Floating battle texts** over the arena: "TAIL CUT!", "CHOMP!", "RING ×2!", "−1 ARMOR!", "SHATTER!", "TURRET DOWN!", "COURIER! +25!", "TREASURE!", "LEVEL UP!" and "ELIMINATED!". A fixed pool of 16 pre-created labels creates no nodes and performs zero allocations in battle.
+- Atmospheric backgrounds for secondary menu screens: the laboratory, the island panorama and the current biome under a dense dark-navy veil. Only one background is loaded lazily at a time and it is released when a battle starts. The Hangar uses the calm island-and-laboratory panorama under the deeper navy veil; the alarming scene with the frightened face has been removed.
 - The Arsenal: Snout, Armor, Tail and Core; upgrades, merges, chests and skins.
 - Dino Base: rescued dinosaurs grant permanent bonuses and can join you as battle companions. The Base has 15 live reconstruction tasks.
-- Pilot profile: 12 medals, stars, cups, Yana's Album and family-friendly difficulty settings.
-- Two store profiles from one codebase: the GitHub build checks its own signed update manifest, while the RuStore build leaves updates to the store.
+- Pilot profile: 12 medals, stars, cups, Yana's Album and family-friendly difficulty settings. Rewards now live on two upper tabs: Cup Road and Star Chests.
+- Two store profiles from one codebase: both the GitHub build and the RuStore build can check for updates quietly, but they deliver them differently.
 
 ## Five seasons
 
@@ -48,7 +51,10 @@ Outside battle, simply tap or click buttons. On Pilot, Rewards, Stars, Hangar an
 - **Project support page:** [mamazanuda.ru/dino-snake](https://mamazanuda.ru/dino-snake/). This is a voluntary "ice cream for Artem" contribution toward development, not a purchase or subscription. The game is completely free: supporting it unlocks nothing and obliges you to nothing.
 - **Website:** [mamazanuda.ru](https://mamazanuda.ru).
 
-The RuStore build contains no update-check URL and never offers to download an APK from a browser: updates arrive through the store. The GitHub build checks the update manifest and allows up to four strict HTTPS redirects with a four-second timeout; always only a verified SHA-256 archive will be accepted.
+**Quiet updates.** The first time the Base home screen is shown (after the prologue and never during battle) the game quietly checks `version.json` once per launch: first the fast mamazanuda.ru server, then the GitHub Releases fallback mirror if the primary fails. Requests wait up to 12 seconds, allow up to four strict HTTPS redirects and make one automatic retry after a timeout or disconnect. If the network is down or the version is current, the player sees nothing and the game keeps working offline. When a newer build exists, a gold pill "UPDATE vX.Y.Z ›" and a badge on the project lead button appear on the home screen; tapping the pill opens the update window at once. The same window can be opened manually with CHECK UPDATES.
+
+- The **GitHub build** offers DOWNLOAD UPDATE: on Android the APK link opens in the browser, on PC the file is downloaded and verified by SHA-256.
+- The **RuStore build** checks the same two manifests, but its button "OPEN RUSTORE ›" opens strictly the store page [rustore.ru/catalog/app/org.dinoquantum.squad](https://www.rustore.ru/catalog/app/org.dinoquantum.squad). It never opens the direct APK URL and never downloads an APK: RuStore delivers the update.
 
 ## Building from source
 
@@ -62,13 +68,13 @@ Open `project.godot` in Godot 4.4.1, choose Android in the export presets and in
 
 Both profiles are built from the same code and signed with the same certificate.
 
-| Profile | Output APK | `store_channel` | `manifest_url` | Purpose |
-|---|---|---|---|---|
-| `github` | `DinoQuantum-v2.5.0-github.apk` + `version.json` | `github` | strict HTTPS URL of the release's `version.json` | GitHub Releases, built-in update check |
-| `rustore` | `DinoQuantum-v2.5.0-rustore.apk` | `rustore` | empty | RuStore: the update button is hidden and clicks in its area are ignored |
-| `local` | `DinoQuantum-v2.5.0.apk` | from `project.godot` | empty or strict HTTPS | local build, does not write `version.json` |
+| Profile | Output APK | `store_channel` | `manifest_url` (primary) | `fallback_manifest_url` (backup) | Purpose |
+|---|---|---|---|---|---|
+| `github` | `DinoQuantum-v2.6.0-github.apk` + `version.json` | `github` | `https://mamazanuda.ru/dino-snake/version.json` | `https://github.com/lbb4000-dotcom/dino-quantum-snake/releases/latest/download/version.json` | GitHub Releases, quiet check and SHA-256 verified APK download |
+| `rustore` | `DinoQuantum-v2.6.0-rustore.apk` | `rustore` | `https://mamazanuda.ru/dino-snake/version.json` | `https://github.com/lbb4000-dotcom/dino-quantum-snake/releases/latest/download/version.json` | RuStore: quiet and manual checks, the button opens only the RuStore page, no APK download |
+| `local` | `DinoQuantum-v2.6.0.apk` | from `project.godot` | empty or strict HTTPS | empty or strict HTTPS | local build, does not write `version.json` |
 
-The source `project.godot` contains `store_channel="github"` and `manifest_url=""` by default. The builder substitutes the values for each export profile.
+The source `project.godot` contains `store_channel="github"`, `manifest_url=""` and `fallback_manifest_url=""` by default. The builder substitutes both mirrors for every release profile. While the file on mamazanuda.ru is not published yet, the primary URL fails and the game automatically switches to the GitHub fallback without rebuilding the APK.
 
 **Windows PowerShell.** `tools/build.ps1` is a portable build script. It looks for Godot 4.4.1, JDK 17 and the Android SDK in the `DinoQuantumKit` folder (by default `%LOCALAPPDATA%\DinoQuantumKit`; override with `-Kit` or `DINO_KIT`) or takes explicit paths from `-Godot`, `-Python`, `JAVA_HOME`, `ANDROID_HOME`. Python is found in `PATH` or supplied through `DINO_PYTHON` / `-Python`. No personal directory names are hard-coded.
 
@@ -92,23 +98,23 @@ export DINO_KEYSTORE=/path/to/release.p12
 python3 tools/package_android.py --profile github   # or rustore / local
 ```
 
-Without modifying the unsigned APK bytes, the packager fixes the package/version names in the binary manifest, aligns to 4 bytes, signs with v2+v3 schemes, verifies the certificate, zipalign, CRC, ARM32+ARM64 only, `INTERNET` and `VIBRATE` only, 20 WebP, 15 OGG and 24 WAV assets, the size ceiling and the selected profile's endpoints. For `github` it writes `build/version.json` with the GitHub Release URL for version 2.5.0 and the SHA-256 of that exact GitHub APK. `rustore` and `local` do not write an update manifest.
+Without modifying the unsigned APK bytes, the packager fixes the package/version names in the binary manifest, aligns to 4 bytes, signs with v2+v3 schemes, verifies the certificate, zipalign, CRC, ARM32+ARM64 only, `INTERNET` and `VIBRATE` only, 20 WebP, 15 OGG and 24 WAV assets, the size ceiling and the selected profile's endpoints. Both release profiles are checked for strict HTTPS manifest mirrors: the fast server as primary and GitHub Releases as fallback. For `github` it writes `build/version.json` with the GitHub Release URL for version 2.6.0 and the SHA-256 of that exact GitHub APK. `rustore` and `local` do not write an update manifest, and the RuStore build embeds no direct APK download URL.
 
 ### GitHub Actions
 
-Workflow `.github/workflows/build-android.yml` runs manually or on a pushed `v2.5.0` tag. In one run it:
+Workflow `.github/workflows/build-android.yml` runs manually or on a pushed `v2.6.0` tag. In one run it:
 
-1. configures the `github` profile, imports the project, runs the automated tests and exports the first APK;
+1. configures the `github` profile with the mamazanuda.ru primary mirror and the GitHub Releases fallback, imports the project, runs the automated tests and exports the first APK;
 2. signs it and creates `build/version.json`;
-3. switches `project.godot` to the `rustore` profile, exports and signs the second APK with the same key;
-4. uploads `DinoQuantum-v2.5.0-github.apk`, `DinoQuantum-v2.5.0-rustore.apk` and `version.json` as artifacts;
+3. switches `project.godot` to the `rustore` profile with the same pair of manifest URLs, exports and signs the second APK with the same key;
+4. uploads `DinoQuantum-v2.6.0-github.apk`, `DinoQuantum-v2.6.0-rustore.apk` and `version.json` as artifacts;
 5. on a `v*` tag, publishes only `DinoQuantum-<tag>-github.apk` and `version.json` to GitHub Releases. The built-in update URL and the filename in the manifest match the published APK.
 
-Automated builds need repository secrets `RELEASE_KEYSTORE_B64` (base64 PKCS#12) and `RELEASE_KEYSTORE_PASS`, plus variables `UPDATE_MANIFEST_URL` (for the official repository: `https://github.com/lbb4000-dotcom/dino-quantum-snake/releases/latest/download/version.json`) and `DONATE_URL` (empty or `https://mamazanuda.ru/dino-snake/`). Without a valid `UPDATE_MANIFEST_URL`, the `github` profile deliberately refuses to build. Keys and passwords are never committed. The official Godot 4.4.1 template archive is verified with `sha512sum --check`.
+Automated builds need repository secrets `RELEASE_KEYSTORE_B64` (base64 PKCS#12) and `RELEASE_KEYSTORE_PASS`, plus optional variables `UPDATE_MANIFEST_URL` and `DONATE_URL` (empty or `https://mamazanuda.ru/dino-snake/`). No new mandatory repository variable is required: if the existing `UPDATE_MANIFEST_URL` already points to the GitHub manifest, the workflow uses it as the fallback mirror while mamazanuda.ru is the primary URL; if it points to mamazanuda.ru, the roles are kept as given. An empty or unknown value falls back to the built-in pair. Keys and passwords are never committed. The official Godot 4.4.1 template archive is verified with `sha512sum --check`.
 
 ### Icons and assets
 
-`tools/prepare_assets.py` assembles scenes, portraits, the emblem and launcher icons. The inner round emblem (`assets/ui/app_emblem.webp`, `assets/ui/boot.png`) is built from `assets_raw/emblem/app_emblem.*` and used on the splash and creator profile. The launcher icon is built separately from `assets_raw/emblem/app_icon.(png|jpg|jpeg|webp)`: `assets/icons/main.png` 192×192, a solid `background.png` 432×432 in the averaged source-edge colour, an opaque adaptive `foreground.png` 432×432 with the artwork in the central 72.2% safe zone and seamless radial edge-pixel extension, plus `build/rustore-icon-512.png` 512×512 with square corners. Raw sources are not included in the public repository; without them the script stops, while `--test-root` in a temporary folder creates only synthetic stubs for tool checks.
+`tools/prepare_assets.py` assembles scenes, portraits, the emblem and launcher icons. The inner round emblem (`assets/ui/app_emblem.webp`, `assets/ui/boot.png`) is built from `assets_raw/emblem/app_emblem.*` and used on the splash and creator profile. The launcher icon is built separately from `assets_raw/emblem/app_icon.(png|jpg|jpeg|webp)`. Version 2.6.0 rebuilds all four icons from the new `app_icon.jpeg`: `assets/icons/main.png` 192×192, a solid emerald-teal `background.png` 432×432 in the averaged source-edge colour (#27978E), an opaque adaptive `foreground.png` 432×432 with the artwork in the central 72.2% safe zone and seamless radial edge-pixel extension without any glow in the open mouth, plus `build/rustore-icon-512.png` 512×512 with square corners. The inner emblem and boot splash stay byte-for-byte unchanged. Raw sources are not included in the public repository; without them the script stops, while `--test-root` in a temporary folder creates only synthetic stubs for tool checks.
 
 ## Project layout
 

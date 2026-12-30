@@ -7,7 +7,11 @@ const CAUSES := ["Удар о стену","Столкновение со зме�
 const PROFILE = preload("res://src/bonus_profile.gd")
 enum Module { PLASMA, SHIELD, MAGNET, VORTEX }
 enum Event { NONE, SHOWER, EGG, HUNT, FEVER }
-enum Sound { GEM, COIN, MODULE, DASH, MEGA, SHIELD, BOOM, EGG, UI, SIREN, HIT, WIN, CUT, RING, GLITCH, OVERDRIVE, LASER, SHATTER, FANFARE, STAR_POP, FIREWORK, LEVEL_UP, CHEST_OPEN, BOSS_WARN }
+enum Sound { GEM, COIN, MODULE, DASH, MEGA, SHIELD, BOOM, EGG, UI, SIREN, HIT, WIN, CUT, RING, GLITCH, OVERDRIVE, LASER, SHATTER, FANFARE, STAR_POP, FIREWORK, LEVEL_UP, CHEST_OPEN, BOSS_WARN, ROAR, SPLASH, MUNCH }
+# Floating combat text kinds. Producers only write into the preallocated ring below.
+enum FloatText { TAIL_CUT, HEAD_EAT, RING, ARMOR_HIT, BARRIER, TURRET, COURIER, TREASURE, LEVEL_UP, ELIMINATED }
+const FLOAT_KINDS := 10
+const FX_QUEUE_CAP := 32
 const DT := 1.0 / 60.0
 const AGENTS := 15
 const GEMS := 500
@@ -98,7 +102,34 @@ var piles := PackedVector2Array()
 var expiry := PackedInt32Array()
 var pile_cursor: int = 0
 var tick: int = 0
+# Fixed ring buffer of pending floating-text events: two preallocated packed arrays and a count.
+# Writing an event never creates a Dictionary, Array, String or Node.
+var fx_pos := PackedVector2Array()
+var fx_kind := PackedByteArray()
+var fx_head: int = 0
+var fx_count: int = 0
 var base_count: int = GEMS
+
+func _init() -> void:
+	fx_pos.resize(FX_QUEUE_CAP)
+	fx_kind.resize(FX_QUEUE_CAP)
+
+func fx_emit(kind: int, pos: Vector2) -> void:
+	if fx_pos.size() != FX_QUEUE_CAP or fx_kind.size() != FX_QUEUE_CAP:
+		return
+	if fx_count >= FX_QUEUE_CAP:
+		# Queue overflow: overwrite the oldest pending event.
+		fx_head = (fx_head + 1) % FX_QUEUE_CAP
+		fx_count -= 1
+	var slot: int = (fx_head + fx_count) % FX_QUEUE_CAP
+	fx_pos[slot] = pos
+	fx_kind[slot] = clampi(kind, 0, FLOAT_KINDS - 1)
+	fx_count += 1
+
+# ArenaFX calls this after draining the ring; count drops to zero without freeing anything.
+func fx_clear() -> void:
+	fx_head = 0
+	fx_count = 0
 var ranks := PackedInt32Array([0,1,2,3,4])
 
 # Obstacles are static and spaced apart. Each 64 px cell stores one
@@ -114,6 +145,10 @@ func obstacle(offset: Vector2, kind: int) -> void:
 	for y: int in range(int(p.y-104)>>6,(int(p.y+104)>>6)+1):
 		for x: int in range(int(p.x-104)>>6,(int(p.x+104)>>6)+1):
 			obs_cells[y*64+x] = k+1
+
+# Tournament bots may be eliminated without rebuilding the trail arrays.
+func is_active(index: int) -> bool:
+	return true
 
 func layout_obstacles(biome: int) -> void:
 	obs_cells.resize(4096)
@@ -292,7 +327,7 @@ func start_event(which: int) -> void:
 		Event.HUNT:
 			target_bot = 1
 			for i: int in range(2,actors):
-				if trails[i].mass > trails[target_bot].mass:
+				if is_active(i) and (not is_active(target_bot) or trails[i].mass > trails[target_bot].mass):
 					target_bot = i
 			event_pos = trails[target_bot].body[0]
 		Event.FEVER:
@@ -311,6 +346,11 @@ func encircled(s: Trail) -> bool:
 			return true
 		prev = cur
 	return false
+
+# DEF-20: which egg dinosaur a cracked Golden Egg may rescue, or -1 for no new species.
+# ArenaPowers has no campaign context; Simulation overrides this using mission/biome/max season.
+func egg_rescue_candidate() -> int:
+	return -1
 
 func events(free_play: bool = true) -> void:
 	if free_play:
@@ -331,19 +371,30 @@ func events(free_play: bool = true) -> void:
 				charge(25)
 				treasure_ticks = 108
 				eggs += 1
+				# Inline ring write: no GDScript method call at the producer, so even the first event allocates nothing.
+				var fx_slot: int = (fx_head + fx_count) % FX_QUEUE_CAP
+				if fx_count < FX_QUEUE_CAP:
+					fx_count += 1
+				else:
+					fx_head = (fx_head + 1) % FX_QUEUE_CAP
+				fx_pos[fx_slot] = event_pos
+				fx_kind[fx_slot] = FloatText.TREASURE
 				trigger_drive()
 				deck.salvage = -1
-				for j: int in range(5,10):
-					if not (bonus.rescued|deck.collected)&(1<<j):
-						deck.collected |= 1<<j
-						deck.salvage = j
-						break
+				var candidate: int = egg_rescue_candidate()
+				if candidate >= 5 and candidate < 10 and not ((bonus.rescued | deck.collected) & (1 << candidate)):
+					deck.collected |= 1 << candidate
+					deck.salvage = candidate
 				radio.say(RadioFeed.Cue.OPEN)
 				sound_mask |= 1 << Sound.EGG
 				event_ticks = 0
 		else:
 			wrapped = false
 	elif event == Event.HUNT:
+		if target_bot<0 or not is_active(target_bot):
+			event = Event.NONE
+			target_bot = -1
+			return
 		event_pos = trails[target_bot].body[0]
 	elif event == Event.FEVER:
 		event_pos = hero.body[0]
@@ -373,6 +424,8 @@ func pickup_special(p: Vector2) -> void:
 func rank_top() -> void:
 	ranks.fill(-1)
 	for i: int in actors:
+		if not is_active(i):
+			continue
 		for j: int in 5:
 			if ranks[j] < 0 or trails[i].mass > trails[ranks[j]].mass:
 				for k: int in range(4,j,-1):

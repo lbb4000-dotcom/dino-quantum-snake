@@ -1,10 +1,10 @@
 extends SceneTree
-# Сквозная проверка v2.5.0 на скомпилированных ресурсах подписанного APK.
+# Сквозная проверка v2.6.0 на скомпилированных ресурсах подписанного APK.
 # Драйвер не входит в APK: он копируется во временный распакованный проект
 # и обращается к res://src/*.gdc через remap-файлы APK. Один и тот же драйвер
 # проверяет оба профиля: github (встроенная проверка обновлений) и rustore.
 
-const EXPECTED := 175
+const EXPECTED := 184
 
 var passed := 0
 var failed := 0
@@ -21,6 +21,31 @@ func check(ok: bool, label: String) -> void:
 	else:
 		push_error("FAIL " + label)
 		failed += 1
+
+# Real input handlers on compiled screens: local layout coordinates become window pixels.
+func e2e_click(host: Node2D, local: Vector2) -> void:
+	var event := InputEventMouseButton.new()
+	event.button_index = MOUSE_BUTTON_LEFT
+	event.pressed = true
+	event.position = host.origin+local*host.factor
+	host._input(event)
+
+func e2e_cancel_action(host: Node2D) -> void:
+	var event := InputEventAction.new()
+	event.action = &"ui_cancel"
+	event.pressed = true
+	event.strength = 1.0
+	host._input(event)
+
+func e2e_cancel_escape(host: Node2D) -> void:
+	var event := InputEventKey.new()
+	event.keycode = KEY_ESCAPE
+	event.physical_keycode = KEY_ESCAPE
+	event.pressed = true
+	host._input(event)
+
+func e2e_android_back(host: Node2D) -> void:
+	host.notification(Node.NOTIFICATION_WM_GO_BACK_REQUEST)
 
 func clean_folder(folder: String) -> void:
 	for name: String in ["save_v2.json", "save_v2.json.bak"]:
@@ -227,11 +252,12 @@ func help_badge_ok(a: Node2D) -> bool:
 	var mv: MissionView = a.mission_view
 	var box: Rect2 = mv.HELP_BOX
 	var font: Font = ThemeDB.fallback_font
-	var number_rect := Rect2(Vector2(236,120), font.get_string_size("1-1", HORIZONTAL_ALIGNMENT_LEFT, -1, 23))
-	var clear: bool = box.size == Vector2(28,28) and mv.GOALS_PANEL.encloses(box) and box.position.x >= number_rect.end.x and not box.intersects(number_rect)
+	var number_rect := Rect2(Vector2(196,108), Vector2(font.get_string_size("1-1", HORIZONTAL_ALIGNMENT_LEFT, -1, 21).x,30))
+	var biome_rect := Rect2(Vector2(196,139), Vector2(font.get_string_size(mv.biome_label.text, HORIZONTAL_ALIGNMENT_LEFT, -1, 11).x,16))
+	var clear: bool = box.size == Vector2(28,28) and mv.GOALS_PANEL.encloses(box) and box.position.x >= number_rect.end.x + 8.0 and box.position.x >= biome_rect.end.x + 8.0 and not box.intersects(number_rect) and not box.intersects(biome_rect) and not number_rect.intersects(biome_rect)
 	for i: int in mv.lives.size():
-		var heart := Rect2(mv.lives[i].position - Vector2(18.5,18.5), Vector2(37,37))
-		clear = clear and not box.intersects(heart)
+		var heart := Rect2(mv.lives[i].position - Vector2(16,16), Vector2(32,32))
+		clear = clear and mv.lives[i].position == Vector2(36.0 + 34.0*i,136.0) and heart.end.x <= 188.001 and not box.intersects(heart) and not heart.intersects(number_rect) and not heart.intersects(biome_rect)
 	for j: int in 2:
 		var tick_pos: Vector2 = mv.goals[j].position + mv.ticks[j].position
 		var tick := Rect2(tick_pos, font.get_string_size(mv.ticks[j].text, HORIZONTAL_ALIGNMENT_LEFT, -1, 29))
@@ -393,9 +419,13 @@ func run() -> void:
 	Loc.apply("ru")
 	var folder := "user://apk_e2e"
 	clean_folder(folder)
-	var compiled_version: bool = str(ProjectSettings.get_setting("application/config/version")) == "2.5.0" and preload("res://src/update_manager.gd").CODE == 20 and preload("res://src/update_manager.gd").VERSION == "2.5.0" and str(ProjectSettings.get_setting("release/donate_url")) == "https://mamazanuda.ru/dino-snake/"
-	check(compiled_version, "compiled version 2.5.0 build 20 and live donate URL")
-	check(SoundRack.CUES.size() == 24 and SoundRack.CUES[ArenaPowers.Sound.FANFARE].resource_path.ends_with("fanfare.wav") and SoundRack.CUES[ArenaPowers.Sound.BOSS_WARN].get_length() > 0.8, "all 24 SFX compiled and the six new cues are packed")
+	var compiled_version: bool = str(ProjectSettings.get_setting("application/config/version")) == "2.6.0" and preload("res://src/update_manager.gd").CODE == 21 and preload("res://src/update_manager.gd").VERSION == "2.6.0" and str(ProjectSettings.get_setting("release/donate_url")) == "https://mamazanuda.ru/dino-snake/"
+	check(compiled_version, "compiled version 2.6.0 build 21 and live donate URL")
+	var compiled_sfx_ok: bool = SoundRack.CUES.size() == 27
+	for stream: AudioStream in SoundRack.CUES:
+		compiled_sfx_ok = compiled_sfx_ok and stream != null and stream.get_length() > 0.05
+	compiled_sfx_ok = compiled_sfx_ok and SoundRack.CUES[ArenaPowers.Sound.FANFARE].resource_path.ends_with("fanfare.wav") and SoundRack.CUES[ArenaPowers.Sound.BOSS_WARN].get_length() > 0.8 and SoundRack.CUES[ArenaPowers.Sound.ROAR].resource_path.ends_with("roar.wav") and SoundRack.CUES[ArenaPowers.Sound.SPLASH].resource_path.ends_with("splash.wav") and SoundRack.CUES[ArenaPowers.Sound.MUNCH].resource_path.ends_with("munch.wav")
+	check(compiled_sfx_ok, "all 27 SFX compiled and packed, including the v2.9.2 nature cues roar, splash and munch")
 	var rack := MusicRack.new()
 	root.add_child(rack)
 	await process_frame
@@ -409,12 +439,9 @@ func run() -> void:
 	check(FileAccess.file_exists("res://src/mission.gdc") and not FileAccess.file_exists("res://src/mission.gd") and FileAccess.file_exists("res://arena.tscn.remap"), "running compiled APK resources")
 	var channel := str(ProjectSettings.get_setting("release/store_channel", ""))
 	var compiled_manifest := str(ProjectSettings.get_setting("release/manifest_url", ""))
-	var manifest_ok := false
-	if channel == "github":
-		manifest_ok = compiled_manifest == "https://github.com/lbb4000-dotcom/dino-quantum-snake/releases/latest/download/version.json"
-	elif channel == "rustore":
-		manifest_ok = compiled_manifest == ""
-	check(manifest_ok and Engine.max_fps == 60 and ProjectSettings.get_setting("rendering/renderer/rendering_method") == "gl_compatibility", "compiled %s profile endpoints, 60 fps and GL Compatibility" % channel)
+	var compiled_fallback := str(ProjectSettings.get_setting("release/fallback_manifest_url", ""))
+	var manifest_ok: bool = channel in ["github", "rustore"] and compiled_manifest == "https://mamazanuda.ru/dino-snake/version.json" and compiled_fallback == "https://github.com/lbb4000-dotcom/dino-quantum-snake/releases/latest/download/version.json"
+	check(manifest_ok and Engine.max_fps == 60 and ProjectSettings.get_setting("rendering/renderer/rendering_method") == "gl_compatibility", "compiled %s profile embeds the fast RF primary manifest and the GitHub fallback mirror, 60 fps and GL Compatibility" % channel)
 
 	var intro: Node2D = load("res://splash.tscn").instantiate()
 	intro.loaded.connect(func(scene: PackedScene): destination = scene)
@@ -437,7 +464,7 @@ func run() -> void:
 	await process_frame
 	check(menu.screen == menu.Screen.PROLOGUE and menu.card == 0 and not menu.save.data.prologue_seen and menu.scene_path.ends_with("scene_01_base_hub.webp") and menu.BOOK.PROLOGUE.size() == 6 and menu.PROLOGUE_BAND == Rect2(0, 542, 1280, 178), "clean profile auto-opens the six-frame prologue on the base panorama")
 	check(menu.arena_scene == null and menu.music.loaded_count() == 1 and not menu.base_hub.is_processing(), "compiled lazy startup keeps arena.tscn unloaded, loads only START and stops BaseHub in the prologue")
-	check(menu.updater.store_channel == channel and menu.updater.manifest_url == compiled_manifest and menu.updater.request.max_redirects == 4 and menu.updater.request.timeout == 4.0, "compiled updater reads store_channel and manifest_url, allows four redirects within 4s")
+	check(menu.updater.store_channel == channel and menu.updater.manifest_url == compiled_manifest and menu.updater.fallback_manifest_url == compiled_fallback and menu.updater.request.max_redirects == 4 and menu.updater.request.timeout == 12.0 and menu.updater.RUSTORE_URL == "https://www.rustore.ru/catalog/app/org.dinoquantum.squad", "compiled updater reads store_channel, both manifest mirrors, allows four redirects within 12 s and carries the strict RuStore URL")
 	check(BaseHub.WATERFALL_A_TOP == Vector2(140, 169) and BaseHub.WATERFALL_A_BOTTOM == Vector2(140, 232) and BaseHub.WATERFALL_B_TOP == Vector2(243, 179) and BaseHub.WATERFALL_B_BOTTOM == Vector2(243, 208), "compiled BaseHub uses pixel-measured waterfall bounds")
 	menu.advance()
 	check(menu.card == 1 and menu.scene_path.ends_with("scene_09_prologue_irina.webp"), "prologue frame 2 uses Irina's oven scene")
@@ -610,8 +637,9 @@ func run() -> void:
 			menu.advance()
 			await process_frame
 			var c: Node2D = menu.credits
-			var credits_ok: bool = c != null and c.TEXT.size() == 6 and c.TEXT[c.TEXT.size() - 1] == "Сделано вместе" and c.TEXT[1].contains(preload("res://src/author.gd").NAME) and c.get("balance") == null
-			check(credits_ok, "credits show the author line and final Сделано вместе")
+			var credits_all: String = " ".join(PackedStringArray(c.TEXT))
+			var credits_ok: bool = c != null and c.TEXT.size() == 14 and c.TEXT[c.TEXT.size() - 1] == "Сделано вместе" and c.TEXT[1].contains(preload("res://src/author.gd").NAME) and credits_all.contains("Спасибо тебе, игрок!") and c.get("balance") == null
+			check(credits_ok, "credits show fourteen family blocks, gratitude to players, the author line and final Сделано вместе")
 			menu.back()
 			await process_frame
 			check(menu.screen == menu.Screen.HOME, "credits return to home")
@@ -714,39 +742,61 @@ func run() -> void:
 	check(resumed and fa.sim.tick > t0, "resume button continues simulation")
 	fa.sim.tick = 1330
 	fa.back()
+	var paused_back: bool = fa.hud.paused and menu.screen == menu.Screen.PLAY and menu.arena == fa
 	fa.back()
+	check(paused_back and not fa.hud.paused and menu.screen == menu.Screen.PLAY and menu.arena == fa, "v2.9 compiled Back/Esc in a paused Tournament arena resumes the fight instead of exiting to the menu")
+	var exit_coins: int = int(menu.save.data.coins)
+	var exit_cups: int = int(menu.save.data.trophies)
+	var exit_runs: int = int(menu.save.data.stats.runs)
+	fa.back()
+	fa.touch(11, fa.hud.exit_box.get_center(), true)
 	await process_frame
 	await process_frame
-	check(menu.screen == menu.Screen.RESULTS and menu.payout.coins >= 18, "free arena exit after 20 seconds shows results")
-	menu.advance()
+	check(menu.screen == menu.Screen.HOME and menu.arena == null and int(menu.save.data.coins) == exit_coins and int(menu.save.data.trophies) == exit_cups and int(menu.save.data.stats.runs) == exit_runs, "v2.9 compiled pause В МЕНЮ in Tournament after tick 1200 returns Home with no coins, cups, XP or settle farming")
+	menu.press(menu.FREE.get_center())
 	await process_frame
 	var fa2: Node2D = menu.arena
 	var restart_ok: bool = fa2 != null and fa2 != fa and fa2.sim.mission == null and fa2.sim.tick < 10 and fa2.sim.crashes == 0
 	fa2.set_physics_process(false)
-	fa2.sim.tick = 1330
 	fa2.back()
-	fa2.back()
+	fa2.touch(12, fa2.hud.exit_box.get_center(), true)
 	await process_frame
 	await process_frame
-	check(restart_ok and menu.screen == menu.Screen.RESULTS, "restart from results starts a fresh free arena")
-	menu.back()
-	await process_frame
-	check(menu.screen == menu.Screen.HOME, "results back to home")
+	check(restart_ok and menu.screen == menu.Screen.HOME and menu.arena == null, "v2.9 after an explicit Tournament exit a new free-arena press creates a fresh arena; its В МЕНЮ returns cleanly Home")
 
-	menu.press(menu.CREATOR.get_center())
-	var creator_compiled: bool = menu.screen == menu.Screen.CREATOR
-	if channel == "rustore":
-		menu.updater.calls = 0
-		menu.status_open = false
-		menu.press(menu.UPDATE_BOX.get_center())
-		await process_frame
-		creator_compiled = creator_compiled and not menu.status_open and menu.updater.calls == 0 and menu.updater.status == "" and not menu.donate_open and menu.RUSTORE_NOTE == "ОБНОВЛЕНИЯ В RUSTORE"
-	else:
-		creator_compiled = creator_compiled and menu.UPDATE_BOX == Rect2(860, 584, 372, 66) and menu.updater.store_channel == "github"
-	check(creator_compiled, "compiled %s profile creator footer handles updates according to its store channel" % channel)
+	menu.press(menu.MEDALS_BOX.get_center())
+	var creator_compiled: bool = menu.screen == menu.Screen.CREATOR and menu.MEDALS_BOX == Rect2(43, 611, 251, 73) and menu.updater.store_channel == channel and menu.MEDAL_ART.size() == 12 and menu.GEAR_ART.size() == 12 and menu.TALENT_ART.size() == 6 and menu.CHEST_ART.size() == 2 and menu.DINO_ART.size() == 10 and menu.BOSS_ART.size() == 5 and menu.CROWN_ART.get_size() == Vector2(256,256) and menu.CROWN_ART.resource_path.ends_with("/assets/ui/arena_crown.webp") and menu.SERPENT_TEXTURE.resource_path.ends_with("/assets/ui/hangar_dino.webp") and menu.previews.get_child_count() == 8
+	var dino_stems: Array[String] = ["dino_00_raptor","dino_01_spino","dino_02_mosa","dino_03_ptera","dino_04_trex","dino_05_trice","dino_06_ankylo","dino_07_stego","dino_08_brachio","dino_09_diplo"]
+	var mission_dino: Array = preload("res://src/mission_view.gd").DINO_ART
+	var rpg_dino: Array = preload("res://src/rpg_view.gd").DINO_ART
+	for j: int in 10:
+		creator_compiled = creator_compiled and (menu.DINO_ART[j] as Texture2D).get_size() == Vector2(256,256) and (menu.DINO_ART[j] as Texture2D).resource_path.ends_with("/assets/ui/dino/"+dino_stems[j]+".webp") and (mission_dino[j] as Texture2D).resource_path.ends_with("/assets/ui/dino/"+dino_stems[j]+".webp") and (rpg_dino[j] as Texture2D).resource_path.ends_with("/assets/ui/dino/"+dino_stems[j]+".webp")
+		creator_compiled = creator_compiled and (rpg_dino[j] as Texture2D).get_size() == Vector2(256,256) and (mission_dino[j] as Texture2D).get_size() == Vector2(256,256)
+	var boss_stems: Array[String] = ["boss_0_raptor","boss_1_spino","boss_2_mosa","boss_3_ptera","boss_4_rex"]
+	for j: int in 5:
+		creator_compiled = creator_compiled and (menu.BOSS_ART[j] as Texture2D).get_size() == Vector2(256,256) and (menu.BOSS_ART[j] as Texture2D).resource_path.ends_with("/assets/ui/bosses/"+boss_stems[j]+".webp")
+	for id: int in 8:
+		var gallery_part: Sprite2D = menu.previews.get_child(id) as Sprite2D
+		creator_compiled = creator_compiled and gallery_part != null and gallery_part.texture == menu.SERPENT_TEXTURE and gallery_part.scale.is_equal_approx(Vector2.ONE*(68.0/415.0)) and (gallery_part.material == null if id == 0 else (gallery_part.material is ShaderMaterial and gallery_part.material.shader == menu.SKIN_SHADER and gallery_part.material.get_shader_parameter("preserve_warm") == true))
+	menu.back()
+	menu.press(menu.ABOUT_HOME_BOX.get_center())
+	creator_compiled = creator_compiled and menu.screen == menu.Screen.ABOUT and menu.ABOUT_UPDATE == Rect2(930, 640, 294, 58) and menu.ABOUT_HOME_BOX == Rect2(307, 611, 251, 73)
+	# Both channels expose the manual check here. Clear the endpoints for this offline dialog probe so headless never touches the network.
+	var saved_manifest: String = menu.updater.manifest_url
+	var saved_fallback: String = menu.updater.fallback_manifest_url
+	menu.updater.manifest_url = ""
+	menu.updater.fallback_manifest_url = ""
+	menu.updater.calls = 0
+	menu.status_open = false
+	menu.press(menu.ABOUT_UPDATE.get_center())
+	await process_frame
+	creator_compiled = creator_compiled and menu.status_open and menu.updater.calls == 0 and menu.updater.status.contains("офлайн") and not menu.donate_open
+	menu.back()
+	menu.updater.manifest_url = saved_manifest
+	menu.updater.fallback_manifest_url = saved_fallback
+	check(creator_compiled, "v2.9 compiled %s profile separates MEDALS/ABOUT, embeds the 36 owner illustrations across UI/boss/crown/dinosaur pools, eight hangar_dino.webp skin previews with the dye shader, and exposes the active manual update check in ABOUT" % channel)
 	var compiled_legal: bool = menu.LEGAL_ONE == "Оригинальное произведение · все совпадения случайны." and menu.LEGAL_TWO == "Контент создан авторами с помощью цифровых инструментов и ИИ." and menu.DONATE_OPENED == "Открыта страница поддержки проекта в браузере." and not menu.LEGAL_ONE.contains("px") and not menu.LEGAL_TWO.contains("px")
 	check(compiled_legal, "compiled About carries both legal lines and the neutral support-page wording")
-	menu.press(menu.CREDIT_BOX.get_center())
 	var compiled_about: bool = menu.screen == menu.Screen.ABOUT and menu.LOGO.get_size().y >= 160.0 and menu.updater.valid_url(menu.SITE_URL) and not menu.updater.valid_url("http://mamazanuda.ru") and not menu.show_wallet() and menu.BRAND_CARD == Rect2(160, 270, 420, 316) and menu.SITE_BOX == Rect2(194, 510, 352, 48) and is_equal_approx(menu.BRAND_CARD.get_center().x, menu.ABOUT_LEFT.get_center().x)
 	menu.press(menu.ABOUT_DONATE.get_center())
 	var compiled_donate: bool = menu.donate_open and menu.donate_url == "https://mamazanuda.ru/dino-snake/" and menu.updater.valid_url(menu.donate_url) and not menu.open_donate() and menu.donate_status == ""
@@ -764,6 +814,102 @@ func run() -> void:
 	check(compiled_album, "compiled Album unlocks ten cards for the 90-star profile")
 	check(compiled_view, "compiled Album loads one scene texture on demand")
 	check(menu.screen == menu.Screen.ABOUT and album.scene_tex == null, "compiled Album unloads its texture when leaving to About")
+
+	# --- v2.7.0 final DEF-08 on compiled APK resources: real clicks and all system Back channels. ---
+	var def08_about_open: bool = menu.screen == menu.Screen.ABOUT
+	menu.press(menu.ABOUT_BACK.get_center())
+	check(def08_about_open and menu.screen == menu.Screen.HOME and menu.screen != menu.Screen.CREATOR, "compiled DEF-08 Home -> ABOUT -> on-screen BACK -> exactly HOME, never MEDALS")
+
+	menu.press(menu.ABOUT_HOME_BOX.get_center())
+	var def08_action: bool = menu.screen == menu.Screen.ABOUT
+	e2e_cancel_action(menu)
+	def08_action = def08_action and menu.screen == menu.Screen.HOME and menu.screen != menu.Screen.CREATOR
+	menu.press(menu.ABOUT_HOME_BOX.get_center())
+	var def08_escape: bool = menu.screen == menu.Screen.ABOUT
+	e2e_cancel_escape(menu)
+	def08_escape = def08_escape and menu.screen == menu.Screen.HOME and menu.screen != menu.Screen.CREATOR
+	menu.press(menu.ABOUT_HOME_BOX.get_center())
+	var def08_android: bool = menu.screen == menu.Screen.ABOUT
+	e2e_android_back(menu)
+	def08_android = def08_android and menu.screen == menu.Screen.HOME and menu.screen != menu.Screen.CREATOR
+	check(def08_action and def08_escape and def08_android, "compiled DEF-08 ABOUT system Back: ui_cancel, Escape and Android Back each return exactly HOME, never MEDALS")
+
+	menu.press(menu.MEDALS_BOX.get_center())
+	var def08_medals_open: bool = menu.screen == menu.Screen.CREATOR
+	menu.press(menu.CREATOR_BACK.get_center())
+	check(def08_medals_open and menu.screen == menu.Screen.HOME, "compiled DEF-08 Home -> MEDALS -> on-screen BACK -> exactly HOME")
+
+	menu.press(menu.ABOUT_HOME_BOX.get_center())
+	var def08_album_entry: bool = menu.screen == menu.Screen.ABOUT
+	menu.press(menu.ABOUT_ALBUM.get_center())
+	var def08_album_live: bool = def08_album_entry and menu.screen == menu.Screen.ALBUM and menu.album.visible
+	menu.press(menu.album.BACK_BOX.get_center())
+	await process_frame
+	await process_frame
+	def08_album_live = def08_album_live and menu.screen == menu.Screen.ABOUT
+	menu.press(menu.ABOUT_BACK.get_center())
+	check(def08_album_live and menu.screen == menu.Screen.HOME, "compiled DEF-08 nested Album: Home -> ABOUT -> Album -> Back -> ABOUT -> Back -> HOME")
+
+	menu.press(menu.ABOUT_HOME_BOX.get_center())
+	var def08_prologue_entry: bool = menu.screen == menu.Screen.ABOUT
+	menu.press(menu.ABOUT_PROLOGUE.get_center())
+	var def08_prologue_live: bool = def08_prologue_entry and menu.screen == menu.Screen.PROLOGUE and menu.prologue_return == menu.Screen.ABOUT
+	menu.press(menu.PROLOGUE_BACK.get_center())
+	def08_prologue_live = def08_prologue_live and menu.screen == menu.Screen.ABOUT and menu.prologue_return == -1
+	menu.press(menu.ABOUT_BACK.get_center())
+	check(def08_prologue_live and menu.screen == menu.Screen.HOME, "compiled DEF-08 nested Prologue: Home -> ABOUT -> Prologue -> its Back -> ABOUT -> Back -> HOME")
+
+	menu.press(menu.ABOUT_HOME_BOX.get_center())
+	var def08_credits_entry: bool = menu.screen == menu.Screen.ABOUT
+	menu.press(menu.ABOUT_CREDITS.get_center())
+	var def08_credits_live: bool = def08_credits_entry and menu.screen == menu.Screen.CREDITS and menu.credits != null and menu.credits.profile
+	e2e_click(menu.credits, menu.credits.BACK.get_center())
+	await process_frame
+	await process_frame
+	def08_credits_live = def08_credits_live and menu.screen == menu.Screen.ABOUT and menu.credits == null
+	menu.press(menu.ABOUT_BACK.get_center())
+	check(def08_credits_live and menu.screen == menu.Screen.HOME, "compiled DEF-08 nested Credits: Home -> ABOUT -> final credits -> actual Back button -> ABOUT -> Back -> HOME")
+
+	# Busy update dialog on compiled updater: moved centred Close must be the actual hit target.
+	menu.press(menu.ABOUT_HOME_BOX.get_center())
+	menu.updater.store_channel = "github"
+	menu.updater.manifest_url = "https://example.invalid/version.json"
+	menu.updater.fallback_manifest_url = "https://backup.example.invalid/version.json"
+	menu.updater.transport = func(_url: String, _apk: bool) -> int: return OK
+	menu.press(menu.ABOUT_UPDATE.get_center())
+	var def08_busy: bool = menu.screen == menu.Screen.ABOUT and menu.status_open and menu.updater.busy and menu.update_close_box() == menu.CLOSE_CENTERED
+	var def08_centered: bool = menu.CLOSE_CENTERED == Rect2(535, 405, 210, 68) and is_equal_approx(menu.update_close_box().get_center().x, menu.UPDATE_DIALOG.get_center().x) and menu.update_close_box().get_center().y == menu.CLOSE.get_center().y
+	check(def08_busy and def08_centered, "compiled ABOUT updates busy: sole ЗАКРЫТЬ is centred at x=640 on UPDATE_DIALOG (CLOSE_CENTERED Rect2(535,405,210,68)) while updater.busy=true")
+	menu.press(menu.update_close_box().get_center())
+	var def08_busy_closed: bool = menu.screen == menu.Screen.ABOUT and not menu.status_open and menu.updater.busy
+	menu.press(menu.ABOUT_BACK.get_center())
+	check(def08_busy_closed and menu.screen == menu.Screen.HOME, "compiled DEF-08: busy update modal closes via its centred hit rect, ABOUT stays intact, next Back goes exactly HOME")
+
+	# Tear down QA transport; an offline settled dialog is dismissed by ui_cancel, then Back goes Home.
+	menu.updater.transport = Callable()
+	menu.updater.busy = false
+	menu.updater.fetching = false
+	menu.updater.phase = menu.updater.PHASE_IDLE
+	menu.updater._phase_hold_until = 0
+	menu.updater.manifest_url = ""
+	menu.updater.fallback_manifest_url = ""
+	menu.updater.status = ""
+	menu.press(menu.ABOUT_HOME_BOX.get_center())
+	menu.press(menu.ABOUT_UPDATE.get_center())
+	var def08_settled: bool = menu.screen == menu.Screen.ABOUT and menu.status_open and not menu.updater.busy and not menu.updater.animating() and not menu.updater.action_ready() and menu.update_close_box() == menu.CLOSE_CENTERED
+	e2e_cancel_action(menu)
+	def08_settled = def08_settled and menu.screen == menu.Screen.ABOUT and not menu.status_open
+	# The centred button is also the real hit target when no FETCH is offered.
+	menu.press(menu.ABOUT_HOME_BOX.get_center())
+	menu.press(menu.ABOUT_UPDATE.get_center())
+	e2e_click(menu, menu.update_close_box().get_center())
+	def08_settled = def08_settled and menu.screen == menu.Screen.ABOUT and not menu.status_open
+	menu.press(menu.ABOUT_BACK.get_center())
+	check(def08_settled and menu.screen == menu.Screen.HOME, "v2.9 compiled DEF-17/DEF-08: an offline update dialog has no FETCH and its sole ЗАКРЫТЬ is centred in CLOSE_CENTERED; both ui_cancel and the centred hit target dismiss only the modal, then ABOUT Back returns exactly HOME")
+	menu.updater.store_channel = channel
+	menu.updater.manifest_url = saved_manifest
+	menu.updater.fallback_manifest_url = saved_fallback
+	menu.updater.status = ""
 	menu.show_screen(menu.Screen.HOME)
 	await process_frame
 

@@ -31,14 +31,35 @@ var kills_by_player := PackedByteArray()
 const TRAPS: Array[Vector2] = [Vector2(1440,1640),Vector2(2670,1830),Vector2(2060,2740)]
 var trap_ready := PackedInt32Array([0,0,0])
 
-func _init(seed_value: int = 6317, population: int = GEMS, sector: int = -1, stage: int = 5, profile: BonusProfile = null, titan: bool = false) -> void:
+enum TournamentPhase { RUSH, ELIMINATION, FINAL, WON, LOST }
+const TOURNAMENT_RUSH_TICKS := 3600
+const TOURNAMENT_FINAL_TICKS := 7200
+const TOURNAMENT_RUSH_TIME := 60
+const TOURNAMENT_CUT_TIME := 120
+const TOURNAMENT_PHASE2_EDGE := 1024.0
+const TOURNAMENT_FINAL_EDGE := 1408.0
+const TOURNAMENT_FINAL_SHRINK := 900
+const TOURNAMENT_CHAMPION_SPEED := 1.2
+var tournament_mode := false
+var arena_biome := 0
+var tournament_phase: int = TournamentPhase.RUSH
+var tournament_won := false
+var arena_champion := -1
+var alive: int = AGENTS
+var eliminated := PackedByteArray()
+var tournament_ring: float = EDGE
+
+func _init(seed_value: int = 6317, population: int = GEMS, sector: int = -1, stage: int = 5, profile: BonusProfile = null, titan: bool = false, tournament: bool = false, biome: int = 0) -> void:
+	super._init()
+	tournament_mode = tournament
+	arena_biome = clampi(biome,0,4)
 	bonus = profile if profile else PROFILE.new()
 	if bonus.skin>0:
 		spark_dye = Color(0.5,1.0,1.0).lerp(GearCatalog.COLORS[bonus.skin],0.36)
 	deck = PerkDeck.new()
 	goals = RunGoals.new(seed_value)
 	titan_mode = titan
-	if sector>=0:
+	if sector>=0 and not tournament_mode:
 		mission = Mission.new(sector,stage,titan)
 		actors = POPULATION[sector]
 		bot_factor = 1.12+sector*0.075
@@ -53,7 +74,9 @@ func _init(seed_value: int = 6317, population: int = GEMS, sector: int = -1, sta
 			mission.lives = mission.max_lives
 		if stage==3:
 			goals.next_storm = 2400
-	layout_obstacles(sector)
+	layout_obstacles(arena_biome if tournament_mode else sector)
+	eliminated.resize(AGENTS)
+	alive = actors
 	rng.seed = seed_value
 	piles.resize(8)
 	expiry.resize(8)
@@ -85,6 +108,77 @@ func _init(seed_value: int = 6317, population: int = GEMS, sector: int = -1, sta
 		event_ticks = 1500
 	rebuild_hulls()
 	rank_top()
+
+# DEF-20: each campaign season has exactly one Golden Egg dinosaur (5 + sector), rescued
+# alongside its boss reward. Free Arena and Tournament only draw from seasons already reached:
+# the biome's own species is preferred, then the earliest unsaved species up to max_egg_season.
+func egg_rescue_candidate() -> int:
+	var already: int = bonus.rescued | deck.collected
+	if mission != null:
+		return 5 + clampi(mission.sector,0,4)
+	var preferred: int = 5 + arena_biome
+	if arena_biome <= bonus.max_egg_season and (already & (1 << preferred)) == 0:
+		return preferred
+	for j: int in range(5, 6 + clampi(bonus.max_egg_season,0,4)):
+		if (already & (1 << j)) == 0:
+			return j
+	return -1
+
+func is_active(index: int) -> bool:
+	return index>=0 and index<actors and (index==0 or eliminated[index]==0)
+
+func tournament_finished() -> bool:
+	return tournament_mode and (tournament_phase==TournamentPhase.WON or tournament_phase==TournamentPhase.LOST)
+
+func tournament_wall() -> void:
+	if tournament_phase==TournamentPhase.ELIMINATION:
+		tournament_ring = EDGE+(TOURNAMENT_PHASE2_EDGE-EDGE)*clampf(float(tick-TOURNAMENT_RUSH_TICKS)/(TOURNAMENT_FINAL_TICKS-TOURNAMENT_RUSH_TICKS),0.0,1.0)
+	elif tournament_phase==TournamentPhase.FINAL:
+		tournament_ring = minf(TOURNAMENT_FINAL_EDGE,tournament_ring+(TOURNAMENT_FINAL_EDGE-TOURNAMENT_PHASE2_EDGE)/float(TOURNAMENT_FINAL_SHRINK))
+	else:
+		return
+	edge = maxf(EDGE,tournament_ring)
+
+func promote_champion() -> void:
+	var best := -1
+	for i: int in range(1,actors):
+		if eliminated[i]:
+			continue
+		if best<0 or trails[i].mass>trails[best].mass:
+			best = i
+	arena_champion = best
+	if best<0:
+		return
+	var champion: Trail = trails[best]
+	if champion.mass<Trail.THRESHOLD[5]:
+		champion.grow(Trail.THRESHOLD[5]-champion.mass,false)
+	arena_champion = best
+
+func enter_tournament_final() -> void:
+	if tournament_phase==TournamentPhase.FINAL:
+		return
+	tournament_phase = TournamentPhase.FINAL
+	promote_champion()
+	sound_mask |= 1<<Sound.BOSS_WARN
+
+func eliminate_bot(index: int) -> void:
+	eliminated[index] = 1
+	alive = maxi(0,alive-1)
+	if arena_champion==index:
+		arena_champion = -1
+
+func tournament_update() -> void:
+	if not tournament_mode:
+		return
+	if tournament_phase==TournamentPhase.RUSH and tick>=TOURNAMENT_RUSH_TICKS:
+		tournament_phase = TournamentPhase.ELIMINATION
+		sound_mask |= 1<<Sound.SIREN
+	if tournament_phase==TournamentPhase.ELIMINATION and (tick>=TOURNAMENT_FINAL_TICKS or alive<=3):
+		enter_tournament_final()
+	if tournament_phase>=TournamentPhase.ELIMINATION and tournament_phase<=TournamentPhase.FINAL:
+		tournament_wall()
+		if tournament_phase==TournamentPhase.FINAL and (arena_champion<0 or eliminated[arena_champion]):
+			promote_champion()
 
 func spawn(i: int) -> void:
 	var s: Trail = trails[i]
@@ -159,7 +253,7 @@ func class_for(i: int) -> Trail.EnemyClass:
 	return Trail.EnemyClass.NORMAL
 
 func bot_speed(i: int) -> float:
-	return base_speed(trails[i],trails[i].enemy_class)
+	return base_speed(trails[i],trails[i].enemy_class)*(TOURNAMENT_CHAMPION_SPEED if i==arena_champion else 1.0)
 
 func base_speed(bot: Trail, kind: int) -> float:
 	var speed := 174.0 if bot.role==2 else (226.0 if bot.role==0 else 202.0)
@@ -167,10 +261,11 @@ func base_speed(bot: Trail, kind: int) -> float:
 
 func hunter_dash(i: int) -> bool:
 	var bot := trails[i]
-	if bot.role!=0:
+	if bot.role!=0 and i!=arena_champion:
 		return false
 	var hero := trails[0]
-	if not hunt_ticks[i] and hero.level<=bot.level+1 and bot.body[0].distance_squared_to(hero.body[0])<420*420:
+	var reach: float = 220.0 if i==arena_champion else 420.0
+	if not hunt_ticks[i] and (i==arena_champion or hero.level<=bot.level+1) and bot.body[0].distance_squared_to(hero.body[0])<reach*reach:
 		hunt_ticks[i] = 180
 	if not hunt_ticks[i]:
 		return false
@@ -212,6 +307,10 @@ func steer_bot(s: Trail, i: int) -> float:
 		return s.angle
 	if event == Event.SHOWER and p.distance_squared_to(event_pos) > 40000:
 		return (event_pos-p).angle()
+	if i==arena_champion:
+		var prey: Vector2 = trails[0].body[0]-p+Vector2.from_angle(trails[0].angle)*92.0
+		if prey.length_squared()>4.0:
+			return prey.angle()
 	if s.role == 0:
 		var aim: Vector2 = trails[0].body[0]-p
 		if aim.length_squared() < 810000 and aim.length_squared()>36000:
@@ -238,6 +337,8 @@ func steer_bot(s: Trail, i: int) -> float:
 func rebuild_hulls() -> void:
 	hulls.clear()
 	for i: int in actors:
+		if i>0 and eliminated[i]:
+			continue
 		var s: Trail = trails[i]
 		var base: int = i*Trail.CAP
 		for j: int in s.count:
@@ -345,6 +446,13 @@ func cut_drop(v: Trail, seg: int) -> void:
 	v.count = seg
 	cut_ticks = 72
 	sound_mask |= 1<<Sound.CUT
+	var fx_slot: int = (fx_head + fx_count) % FX_QUEUE_CAP
+	if fx_count < FX_QUEUE_CAP:
+		fx_count += 1
+	else:
+		fx_head = (fx_head + 1) % FX_QUEUE_CAP
+	fx_pos[fx_slot] = v.body[0]
+	fx_kind[fx_slot] = FloatText.TAIL_CUT
 
 func capture(bot: Trail, index: int = -1) -> void:
 	bot.trapped = false
@@ -387,6 +495,13 @@ func capture(bot: Trail, index: int = -1) -> void:
 			charge(18)
 		drop(bot,1)
 		sound_mask |= 1<<Sound.RING
+		var fx_slot: int = (fx_head + fx_count) % FX_QUEUE_CAP
+		if fx_count < FX_QUEUE_CAP:
+			fx_count += 1
+		else:
+			fx_head = (fx_head + 1) % FX_QUEUE_CAP
+		fx_pos[fx_slot] = center
+		fx_kind[fx_slot] = FloatText.RING
 		trigger_drive()
 		trigger_hitstop(3,0.16,0.045)
 
@@ -423,6 +538,13 @@ func collide_obstacle(s: Trail, player: bool) -> void:
 		burst(obs_pos[k],18,false,true)
 		charge(6,true)
 		sound_mask |= 1<<Sound.SHATTER
+		var fx_slot: int = (fx_head + fx_count) % FX_QUEUE_CAP
+		if fx_count < FX_QUEUE_CAP:
+			fx_count += 1
+		else:
+			fx_head = (fx_head + 1) % FX_QUEUE_CAP
+		fx_pos[fx_slot] = obs_pos[k]
+		fx_kind[fx_slot] = FloatText.BARRIER
 		trigger_drive()
 		trigger_hitstop(2,0.10,0.03)
 		return
@@ -453,7 +575,7 @@ func restore_barriers() -> void:
 		if not obs_cd[k]:
 			obs_alive[k] = 1
 			for i: int in actors:
-				if trails[i].body[0].distance_squared_to(obs_pos[k])<=19600:
+				if is_active(i) and trails[i].body[0].distance_squared_to(obs_pos[k])<=19600:
 					obs_alive[k] = 0
 					break
 
@@ -491,9 +613,11 @@ func resolve() -> void:
 		loss = cause
 	kills_by_player.fill(0)
 	for k: int in range(1,actors):
-		if not deck.kills[k]:
+		if is_active(k) and not deck.kills[k]:
 			capture(trails[k],k)
 	for i: int in actors:
+		if i>0 and not is_active(i):
+			continue
 		var s: Trail = trails[i]
 		var p: Vector2 = s.body[0]
 		var wall: bool = p.x < edge or p.y < edge or p.x > WORLD-edge or p.y > WORLD-edge
@@ -584,6 +708,13 @@ func resolve() -> void:
 				kills_by_player[owner] = 1
 				s.grow(roundi((8+bot.level*3)*(1.15 if bonus.jaws>0 else 1.0)),true)
 				head_eats += 1
+				var fx_slot: int = (fx_head + fx_count) % FX_QUEUE_CAP
+				if fx_count < FX_QUEUE_CAP:
+					fx_count += 1
+				else:
+					fx_head = (fx_head + 1) % FX_QUEUE_CAP
+				fx_pos[fx_slot] = p
+				fx_kind[fx_slot] = FloatText.HEAD_EAT
 				trigger_hitstop(3,0.14,0.04)
 				radio.say(RadioFeed.Cue.EAT)
 				collect(i)
@@ -653,6 +784,8 @@ func resolve() -> void:
 		if not s.hit:
 			collect(i)
 	for i: int in range(1,actors):
+		if not is_active(i):
+			continue
 		var victim: Trail = trails[i]
 		if not victim.hit:
 			continue
@@ -673,9 +806,27 @@ func resolve() -> void:
 		if bounty:
 			target_bot = -1
 			event = Event.NONE
-		spawn(i)
+		if tournament_mode and tournament_phase>=TournamentPhase.ELIMINATION:
+			if kills_by_player[i]:
+				var fx_slot: int = (fx_head + fx_count) % FX_QUEUE_CAP
+				if fx_count < FX_QUEUE_CAP:
+					fx_count += 1
+				else:
+					fx_head = (fx_head + 1) % FX_QUEUE_CAP
+				fx_pos[fx_slot] = victim.body[0]
+				fx_kind[fx_slot] = FloatText.ELIMINATED
+			eliminate_bot(i)
+		else:
+			spawn(i)
 		deck.slows[i] = 0
 	deck.kills.fill(0)
+	if tournament_mode and not trails[0].hit and alive<=1:
+		tournament_won = true
+		tournament_phase = TournamentPhase.WON
+		arena_champion = -1
+		sound_mask |= (1<<Sound.FANFARE)|(1<<Sound.WIN)
+	elif tournament_mode and tournament_phase==TournamentPhase.ELIMINATION and alive<=3:
+		enter_tournament_final()
 	if trails[0].hit:
 		hurt_vibe = true
 		overdrive = 1
@@ -700,6 +851,11 @@ func resolve() -> void:
 		loss_ticks = 96
 		energy = 1.0
 		rebound = 0
+		if tournament_mode:
+			alive = maxi(0,alive-1)
+			tournament_won = false
+			tournament_phase = TournamentPhase.LOST
+			arena_champion = -1
 		if mission:
 			mission.lives -= 1
 			if mission.lives==1:
@@ -755,11 +911,20 @@ func advance_courier() -> void:
 			scatter(coins,courier_pos,85,10,1)
 			burst(courier_pos,24,true,true)
 			sound_mask |= 1<<Sound.EGG
+			var fx_slot: int = (fx_head + fx_count) % FX_QUEUE_CAP
+			if fx_count < FX_QUEUE_CAP:
+				fx_count += 1
+			else:
+				fx_head = (fx_head + 1) % FX_QUEUE_CAP
+			fx_pos[fx_slot] = courier_pos
+			fx_kind[fx_slot] = FloatText.COURIER
 			trigger_drive()
 			trigger_hitstop(3,0.15,0.04)
 			break
 
 func step(course: Vector2, dash: bool, use_mega: bool = false) -> void:
+	if tournament_finished():
+		return
 	hitstop_req = 0
 	shake_req = 0.0
 	zoom_punch_req = 0.0
@@ -777,6 +942,8 @@ func step(course: Vector2, dash: bool, use_mega: bool = false) -> void:
 	if mission and mission.phase>=Mission.Phase.WON:
 		return
 	tick += 1
+	if tournament_mode:
+		tournament_update()
 	var old_level: int = trails[0].level
 	var old_crashes: int = crashes
 	radio.update()
@@ -784,6 +951,9 @@ func step(course: Vector2, dash: bool, use_mega: bool = false) -> void:
 		start_intrusion(rng.randi()%2==0)
 	if not mission or mission.stage==3:
 		goals.boundary(self)
+	if tournament_mode:
+		# RunGoals owns weather contracts only; the tournament ring is its own monotonic wall.
+		edge = maxf(EDGE,tournament_ring)
 	if not treasure_ticks:
 		tip_ticks = maxi(0,tip_ticks-1)
 	treasure_ticks = maxi(0,treasure_ticks-1)
@@ -827,6 +997,8 @@ func step(course: Vector2, dash: bool, use_mega: bool = false) -> void:
 	if plasma or mega_ticks:
 		burst(hero.body[2],2,true)
 	for i: int in actors:
+		if i>0 and not is_active(i):
+			continue
 		var s: Trail = trails[i]
 		var desired: float = course.angle() if i == 0 else steer_bot(s, i)
 		var turn: float = (10.23 if modules[Module.VORTEX] else 6.6) if i==0 else bot_turn
@@ -864,7 +1036,7 @@ func step(course: Vector2, dash: bool, use_mega: bool = false) -> void:
 		collide_obstacle(s,i==0)
 	tick_mines()
 	for i: int in range(1,actors):
-		if trails[i].enemy_class==Trail.EnemyClass.MINER:
+		if is_active(i) and trails[i].enemy_class==Trail.EnemyClass.MINER:
 			lay_mine(trails[i])
 	rebuild_hulls()
 	if courier_ticks and glitch_ticks!=42:
@@ -885,6 +1057,13 @@ func step(course: Vector2, dash: bool, use_mega: bool = false) -> void:
 			mission.begin_siren(self)
 	if trails[0].level>old_level:
 		sound_mask |= 1 << Sound.LEVEL_UP
+		var fx_slot: int = (fx_head + fx_count) % FX_QUEUE_CAP
+		if fx_count < FX_QUEUE_CAP:
+			fx_count += 1
+		else:
+			fx_head = (fx_head + 1) % FX_QUEUE_CAP
+		fx_pos[fx_slot] = trails[0].body[0]
+		fx_kind[fx_slot] = FloatText.LEVEL_UP
 		burst(trails[0].body[0],12,true,true)
 		radio.say(RadioFeed.Cue.GROW if trails[0].level%2==0 else RadioFeed.Cue.HUNT)
 	record_best()

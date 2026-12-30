@@ -38,7 +38,7 @@ static func value_text(item: Dictionary, offset := 0) -> String:
 		3: return "+"+String.num(v,2)+Loc.t(" с")
 		4: return String.num(v/60,2)+Loc.t(" с")
 		10: return "+"+String.num(v/36*100,1)+"%"
-		11: return "+"+String.num(v*100,1)+Loc.t(" · волна ")+String.num(roundi(230+700*(v-0.2))/18.0,1)+Loc.t(" зв.")
+		11: return "+"+String.num(v*100,1)+Loc.t("% · волна ")+String.num(roundi(230+700*(v-0.2))/18.0,1)+Loc.t(" зв.")
 		_: return "+"+String.num(v*100,1)+"%"
 
 static func detail(item: Dictionary) -> String:
@@ -77,6 +77,7 @@ static func talent(j: int, lv: int) -> String:
 const TYPE := ["НОС","БРОНЯ","ХВОСТ","ЯДРО"]
 const RANK := ["Обычный","Редкий","Эпический","Легендарный"]
 const TINT := [Color("c5dcf3"),Color("53dfff"),Color("d08bff"),Color("ffcc4b")]
+const SLOT_COLORS: Array[Color] = [Color("ff6b57"),Color("53b8ff"),Color("4cff91"),Color("ffcf4a")]
 const COST := [80,160,280,440]
 const TALENTS := ["Стартовая длина","Скорость рывка","Радиус сбора","Заряд Мега-Силы","Защита после удара","Монеты за бой"]
 const TRAIN := [100,220,380,600,900]
@@ -109,6 +110,42 @@ static func toggle(d: Dictionary, i: int) -> void:
 	d.equipped[slot] = -1 if d.equipped[slot]==i else i
 	if -1 not in d.equipped:
 		d.stats.fully_equipped = 1
+
+static func slot_of(item: Variant) -> int:
+	return floori(int(item.id)/3.0) if valid(item) else -1
+
+static func equip(d: Dictionary, index: int, slot: int) -> bool:
+	if slot<0 or slot>=4 or index<0 or index>=d.inventory.size():
+		return false
+	var item: Variant = d.inventory[index]
+	if not valid(item) or slot_of(item)!=slot:
+		return false
+	d.equipped[slot] = index
+	if -1 not in d.equipped:
+		d.stats.fully_equipped = 1
+	return true
+
+static func first_for_slot(d: Dictionary, slot: int) -> int:
+	for j: int in d.inventory.size():
+		if slot_of(d.inventory[j])==slot:
+			return j
+	return -1
+
+static func stronger(d: Dictionary, index: int) -> bool:
+	if index<0 or index>=d.inventory.size() or not valid(d.inventory[index]):
+		return false
+	var a: Dictionary = d.inventory[index]
+	var slot: int = slot_of(a)
+	var other: int = int(d.equipped[slot])
+	if other<0 or other>=d.inventory.size() or not valid(d.inventory[other]):
+		return true
+	if other==index:
+		return false
+	var b: Dictionary = d.inventory[other]
+	if a.id!=b.id:
+		return a.rarity>b.rarity
+	var diff: int = (int(a.rarity)-int(b.rarity))*4+int(a.level)-int(b.level)
+	return diff>0
 
 static func group(d: Dictionary, index: int) -> Array[int]:
 	var item: Dictionary = d.inventory[index]

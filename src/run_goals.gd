@@ -72,6 +72,8 @@ func update(sim: ArenaPowers) -> void:
 	best = maxi(best,sim.trails[0].level)
 	place = 1
 	for i: int in range(1,sim.actors):
+		if not sim.is_active(i):
+			continue
 		if sim.trails[i].mass>sim.trails[0].mass:
 			place += 1
 	crown_ticks = crown_ticks+1 if place==1 else 0

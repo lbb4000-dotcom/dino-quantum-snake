@@ -33,6 +33,10 @@ SCORES = {
     "level_up": (.55, (523.25, 659.25, 783.99, 1046.5), .05, 0),
     "chest_open": (.65, (1046.5, 1318.5, 1568, 2093), .02, .04),
     "boss_warn": (.90, (110, 82.41), -.03, .02),
+    # v2.9.2 nature / dinosaur voices: low predator growl, water splash, cheerful herbivore munch.
+    "roar": (.55, (104, 68), -.36, .30),
+    "splash": (.42, (430, 880), .30, .70),
+    "munch": (.24, (196, 246.94, 293.66), .04, .06),
 }
 
 def tone(t, start, freq, decay=6.0, attack=0.008, second=2.003):
@@ -117,6 +121,39 @@ def generate():
                     sample = .55*horn*env
                 else:
                     sample = 0.0
+            elif name == "roar":
+                # Low, expressive predator growl: a descending fundamental with throat roughness
+                # and a soft low-passed breath. No harsh highs; the tail closes gently.
+                u = t / duration
+                env = min(1., t / .045)**1.4 * min(1., (duration - t) / .12) * (1.0 - .28 * u)
+                phase = 2 * pi * 104.0 * (t - .36 * t * t / (2 * duration))
+                roll = .55 * sin(2 * pi * 30.0 * t) + .22 * sin(2 * pi * 47.0 * t)
+                growl = sin(phase + roll) + .42 * sin(2 * phase + .3) + .22 * sin(3 * phase) + .10 * sin(4 * phase)
+                throat = .64 + .36 * sin(2 * pi * 27.0 * t + .4)**2
+                sample = (.44 * growl * throat + .34 * low) * env
+            elif name == "splash":
+                # Mosasaurus tail-slap: dark water burst, bright spray and four rising bubbles.
+                u = t / duration
+                raw = rng.uniform(-1, 1)
+                env = min(1., t / .020) * (1.0 - u)**1.55
+                sample = .78 * low * env + .11 * (raw - low) * env * (.55 + .45 * exp(-5.0 * t))
+                sample += .20 * sin(2 * pi * 148.0 * t) * exp(-15.0 * t) * min(1., t / .014)
+                for start, fa, fb, amp, decay in ((.012, 430., 880., .32, 15.), (.085, 620., 1180., .26, 18.), (.155, 820., 1560., .22, 22.), (.235, 1080., 1900., .14, 26.)):
+                    v = t - start
+                    if v > 0:
+                        bubble = 2 * pi * (fa * v + (fb - fa) * v * v / .24)
+                        sample += amp * sin(bubble) * min(1., v / .006) * exp(-decay * v)
+            elif name == "munch":
+                # Gentle, cheerful herbivore nibble: three soft crunches on G-B-D with airy grass.
+                raw = rng.uniform(-1, 1)
+                sample = 0.0
+                for start, freq, gain in ((0.0, 196.0, .52), (.078, 246.94, .57), (.156, 293.66, .63)):
+                    v = t - start
+                    if v > 0:
+                        bite = min(1., v / .006) * exp(-27.0 * v) * min(1., max(0., .088 - v) / .026)
+                        crisp = .58 * sin(2 * pi * freq * v) + .13 * sin(4 * pi * freq * v) + .17 * low
+                        sample += gain * bite * (crisp + .07 * raw * (1.0 + .3 * sin(2 * pi * 41.0 * t)))
+                sample += .10 * low * min(1., t / .02) * min(1., (duration - t) / .04)
             data.extend(pack("<h",round(11000*tanh(sample)*min(1,(duration-t)/.015))))
         with wave.open(str(ROOT/(name+".wav")), "wb") as w:
             w.setparams((1,2,RATE,0,"NONE","not compressed"))

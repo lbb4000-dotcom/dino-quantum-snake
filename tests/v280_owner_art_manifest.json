@@ -1,0 +1,459 @@
+{
+  "version": "2.6.0",
+  "version_code": 21,
+  "recorded": "2026-12-25T11:09:22+07:00",
+  "owner_count": 30,
+  "fallback_count": 0,
+  "entries": [
+    {
+      "name": "chest_common.webp",
+      "sha256": "0ae72a5515eba8a15400c1d3c944aa1c0d0543cef13bc6019833890df268d619",
+      "bytes": 29920,
+      "size": [
+        256,
+        256
+      ],
+      "mode": "RGBA",
+      "quality": 99,
+      "encoding": "lossy-rgba",
+      "provenance": "owner",
+      "source": "assets_raw/ui/chest_common.png",
+      "source_sha256": "a2706f5abc8fa45282dd3ec39c1693335f58505e09fb14dbf63301ac621abae0"
+    },
+    {
+      "name": "chest_gold.webp",
+      "sha256": "988be902f5efc17da481064e4a2bc93e92c8f0dac83f40878e65d1a87a28ef74",
+      "bytes": 29558,
+      "size": [
+        256,
+        256
+      ],
+      "mode": "RGBA",
+      "quality": 97,
+      "encoding": "lossy-rgba",
+      "provenance": "owner",
+      "source": "assets_raw/ui/chest_gold.png",
+      "source_sha256": "3f54c9218b09d7cf0f504475b262dfc161072b6df432aa05a2e8e02ebb9243a1"
+    },
+    {
+      "name": "talent_0_length.webp",
+      "sha256": "2a12717bb189e904f9c9b21e3d07423b9e43a76339cfa0a37731774b8b47a0e5",
+      "bytes": 30614,
+      "size": [
+        256,
+        256
+      ],
+      "mode": "RGBA",
+      "quality": 95,
+      "encoding": "lossy-rgba",
+      "provenance": "owner",
+      "source": "assets_raw/ui/talent_0_length.png",
+      "source_sha256": "01472792b05d9e9dc76e008e5e3b164b86d0b542b46dac9e8700c710e7bfd660"
+    },
+    {
+      "name": "talent_1_dash.webp",
+      "sha256": "f6b1c21aa11555287994d74860a5b2e28b782d752b7d7cbb5f7be3a51714199d",
+      "bytes": 30310,
+      "size": [
+        256,
+        256
+      ],
+      "mode": "RGBA",
+      "quality": 86,
+      "encoding": "lossy-rgba",
+      "provenance": "owner",
+      "source": "assets_raw/ui/talent_1_dash.png",
+      "source_sha256": "fa4c23feda4286fd5e552141697267d46d773456917fc863e9125acaab4f2ed6"
+    },
+    {
+      "name": "talent_2_magnet.webp",
+      "sha256": "cb23f5d7f1b9d2389a77eeebcc70e0cb7ab87f4961555aa5de2ae83a93a0f1e0",
+      "bytes": 30406,
+      "size": [
+        256,
+        256
+      ],
+      "mode": "RGBA",
+      "quality": 85,
+      "encoding": "lossy-rgba",
+      "provenance": "owner",
+      "source": "assets_raw/ui/talent_2_magnet.png",
+      "source_sha256": "0ea13b9b4f6a847f4c3783909d297668b3b61136fdfd03c38eb7585c0cfe761f"
+    },
+    {
+      "name": "talent_3_charge.webp",
+      "sha256": "f7c1727f9be26a8459526c8bf8741fa1b8a3bf64ddee4f0bef8100f0a2d12b51",
+      "bytes": 30498,
+      "size": [
+        256,
+        256
+      ],
+      "mode": "RGBA",
+      "quality": 50,
+      "encoding": "lossy-rgba",
+      "provenance": "owner",
+      "source": "assets_raw/ui/talent_3_charge.png",
+      "source_sha256": "374ea4cbecb188ab1b2adc0cb45e442aee986e85de28bde9821ce16c80a1d389"
+    },
+    {
+      "name": "talent_4_guard.webp",
+      "sha256": "788de2a5643ba203a5e5f12ecf5feb7956e6897c26c44b5e0fabb700a7529775",
+      "bytes": 30310,
+      "size": [
+        256,
+        256
+      ],
+      "mode": "RGBA",
+      "quality": 91,
+      "encoding": "lossy-rgba",
+      "provenance": "owner",
+      "source": "assets_raw/ui/talent_4_guard.png",
+      "source_sha256": "4440ba6e49370b4003c7679b57468c6bc2b12430535fa623a4e69d8d4aa42560"
+    },
+    {
+      "name": "talent_5_coins.webp",
+      "sha256": "afaa7c8099ac5c04c7eed38b1e1ef5c6e52b6c3f994288ba858132c0a6df60eb",
+      "bytes": 30192,
+      "size": [
+        256,
+        256
+      ],
+      "mode": "RGBA",
+      "quality": 89,
+      "encoding": "lossy-rgba",
+      "provenance": "owner",
+      "source": "assets_raw/ui/talent_5_coins.png",
+      "source_sha256": "8188088434197dde1027d6c76824408cb433642b5784076762b2cd5265de286e"
+    },
+    {
+      "name": "gear_00_fangs.webp",
+      "sha256": "3b1cfb9fe91b40d5c0cccdca4ad9e8e49950a60c83300a965057455b2a211b88",
+      "bytes": 30698,
+      "size": [
+        256,
+        256
+      ],
+      "mode": "RGBA",
+      "quality": 89,
+      "encoding": "lossy-rgba",
+      "provenance": "owner",
+      "source": "assets_raw/ui/gear/gear_00_fangs.png",
+      "source_sha256": "c23d80faaa7305e9bd8731633f7a9d67077e4ac0c65ab69eba9710eca5f81287"
+    },
+    {
+      "name": "gear_01_cryo.webp",
+      "sha256": "6b19b7a027911cc138f6f695daff5ed9f7efb6710231e1654f7ae4114ac67db8",
+      "bytes": 29922,
+      "size": [
+        256,
+        256
+      ],
+      "mode": "RGBA",
+      "quality": 87,
+      "encoding": "lossy-rgba",
+      "provenance": "owner",
+      "source": "assets_raw/ui/gear/gear_01_cryo.png",
+      "source_sha256": "d62d15661aca4e6781e6122dcd189eedbbebcd7c6823e9bbd33c93b00c1111ea"
+    },
+    {
+      "name": "gear_02_blade.webp",
+      "sha256": "6983c6f39769af2ea0096adb3489ab1ba8a0724eb50643fecdd615f14d9703f8",
+      "bytes": 29480,
+      "size": [
+        256,
+        256
+      ],
+      "mode": "RGBA",
+      "quality": 100,
+      "encoding": "lossy-rgba",
+      "provenance": "owner",
+      "source": "assets_raw/ui/gear/gear_02_blade.png",
+      "source_sha256": "03f7601ad77539dca4d759c6ac510b440b668fbe080a7b78a9e173d64d71f5d1"
+    },
+    {
+      "name": "gear_03_carbon.webp",
+      "sha256": "bbb3168bf31c1be4b9dc3a0505c3a9f784a73bdc1e424d930f144ce0fc07a94c",
+      "bytes": 29634,
+      "size": [
+        256,
+        256
+      ],
+      "mode": "RGBA",
+      "quality": 99,
+      "encoding": "lossy-rgba",
+      "provenance": "owner",
+      "source": "assets_raw/ui/gear/gear_03_carbon.png",
+      "source_sha256": "216416244743dee2915ff658103dc8d1fe560197c1a3b86f3a84a8a0dce2afb0"
+    },
+    {
+      "name": "gear_04_ankylo.webp",
+      "sha256": "e3c958c3498a3410e2d15b8318701d6c9c82ce94fbe1aae3c4137b2de27f4475",
+      "bytes": 29478,
+      "size": [
+        256,
+        256
+      ],
+      "mode": "RGBA",
+      "quality": 98,
+      "encoding": "lossy-rgba",
+      "provenance": "owner",
+      "source": "assets_raw/ui/gear/gear_04_ankylo.png",
+      "source_sha256": "6c3940a9fc5eb218f84db38e1b96ff41c5a72060b71ec347831451376bd43eca"
+    },
+    {
+      "name": "gear_05_aegis.webp",
+      "sha256": "90b8fc0db208acc8381a5adac8ca59f9731cf4bc8d9a54f5ac59de45c1a879f8",
+      "bytes": 30070,
+      "size": [
+        256,
+        256
+      ],
+      "mode": "RGBA",
+      "quality": 82,
+      "encoding": "lossy-rgba",
+      "provenance": "owner",
+      "source": "assets_raw/ui/gear/gear_05_aegis.png",
+      "source_sha256": "6acac5c8d9385bdb57bf445ad54c003b4fd999793ef381a19aee20348aef2f11"
+    },
+    {
+      "name": "gear_06_raptor.webp",
+      "sha256": "464c300c2e9c7458512d681f06bdbf366d5c56b2fb92c6e75094344bf28feff0",
+      "bytes": 30242,
+      "size": [
+        256,
+        256
+      ],
+      "mode": "RGBA",
+      "quality": 96,
+      "encoding": "lossy-rgba",
+      "provenance": "owner",
+      "source": "assets_raw/ui/gear/gear_06_raptor.png",
+      "source_sha256": "3ca62f75489b6e7864caeee64cc00a30b8f805f2f1079913293c2b8163086a5a"
+    },
+    {
+      "name": "gear_07_turbine.webp",
+      "sha256": "0aafed053485b57b658344eed4ad1c9d234d48c5d48c9ad0d9ea6af8eda7cbcb",
+      "bytes": 30562,
+      "size": [
+        256,
+        256
+      ],
+      "mode": "RGBA",
+      "quality": 82,
+      "encoding": "lossy-rgba",
+      "provenance": "owner",
+      "source": "assets_raw/ui/gear/gear_07_turbine.png",
+      "source_sha256": "83b22fa53fda01844c6d68b4c4d11a91b4f184dc33962c96c71d352c906917b4"
+    },
+    {
+      "name": "gear_08_supernova.webp",
+      "sha256": "fe5971f90dec098888551640cdc884f7b679a101103dad7fc806ae1ce59c482d",
+      "bytes": 30364,
+      "size": [
+        256,
+        256
+      ],
+      "mode": "RGBA",
+      "quality": 91,
+      "encoding": "lossy-rgba",
+      "provenance": "owner",
+      "source": "assets_raw/ui/gear/gear_08_supernova.png",
+      "source_sha256": "e6e99734fc83fc9eb1695912d970746aeab284fe4f80aed0a894f3a898056c4c"
+    },
+    {
+      "name": "gear_09_greed.webp",
+      "sha256": "1cc9551a209e05264bafd658838836c1bd810b5e983b3d12fdd7b32e36d29b15",
+      "bytes": 30198,
+      "size": [
+        256,
+        256
+      ],
+      "mode": "RGBA",
+      "quality": 95,
+      "encoding": "lossy-rgba",
+      "provenance": "owner",
+      "source": "assets_raw/ui/gear/gear_09_greed.png",
+      "source_sha256": "737081d2c3834c16da313ed687cb76a5dd0a767d78987e0154db5cc76a350150"
+    },
+    {
+      "name": "gear_10_magnet.webp",
+      "sha256": "15e3d8cda6199da6a8c9a0e9e46a1b276cbce56720d6e2134121c8be39376cb6",
+      "bytes": 30104,
+      "size": [
+        256,
+        256
+      ],
+      "mode": "RGBA",
+      "quality": 83,
+      "encoding": "lossy-rgba",
+      "provenance": "owner",
+      "source": "assets_raw/ui/gear/gear_10_magnet.png",
+      "source_sha256": "af89644d45bf2c3ea581319eaea299b6f5fcfc4891445842d8263b471b055e45"
+    },
+    {
+      "name": "gear_11_metatron.webp",
+      "sha256": "462b3f7d504fd569bd8f9a70083af3833830ca0d07ae6631460fd3c108324fca",
+      "bytes": 30600,
+      "size": [
+        256,
+        256
+      ],
+      "mode": "RGBA",
+      "quality": 63,
+      "encoding": "lossy-rgba",
+      "provenance": "owner",
+      "source": "assets_raw/ui/gear/gear_11_metatron.png",
+      "source_sha256": "1df332e1f7118dc602a0382ac4995d01ac9015e132131004c33f47735e4a1b5a"
+    },
+    {
+      "name": "dino_00_raptor.webp",
+      "sha256": "3d24b7b69fbf4a754f46e2fe748c275302f3fcaedb848ae5d5949ad9dae86417",
+      "bytes": 29494,
+      "size": [
+        256,
+        256
+      ],
+      "mode": "RGBA",
+      "quality": 100,
+      "encoding": "lossless",
+      "provenance": "owner",
+      "source": "assets_raw/ui/dino/dino_00_raptor.png",
+      "source_sha256": "65cf0521bfd2c40943024ca8b4a20a45be1a2f7e4b33b61df84c65ad4c4e9a90"
+    },
+    {
+      "name": "dino_01_spino.webp",
+      "sha256": "7df18769e854c1c3524c1ddbd2a8fd3d150467737109877f92a2de7d5cf993d4",
+      "bytes": 29746,
+      "size": [
+        256,
+        256
+      ],
+      "mode": "RGBA",
+      "quality": 100,
+      "encoding": "lossy-rgba",
+      "provenance": "owner",
+      "source": "assets_raw/ui/dino/dino_01_spino.png",
+      "source_sha256": "ce1aacaee1243a4e90aac2745f8ccb9638791443b4531c95458dcc50fd784127"
+    },
+    {
+      "name": "dino_02_mosa.webp",
+      "sha256": "d97e1b5318d91c1b38a4ba7db1d3fc8ac3165a44abb7fd4eb5f6980fff6329a8",
+      "bytes": 24462,
+      "size": [
+        256,
+        256
+      ],
+      "mode": "RGBA",
+      "quality": 100,
+      "encoding": "lossy-rgba",
+      "provenance": "owner",
+      "source": "assets_raw/ui/dino/dino_02_mosa.png",
+      "source_sha256": "6dd62cd9de169f64078c58230f0706c18f53b1320a778680dcaedfeb87cdb17b"
+    },
+    {
+      "name": "dino_03_ptera.webp",
+      "sha256": "dd123821875c2e73e19c97e6a3317ae2296a44e8ef93e2b034ad521521bbec9a",
+      "bytes": 25378,
+      "size": [
+        256,
+        256
+      ],
+      "mode": "RGBA",
+      "quality": 100,
+      "encoding": "lossy-rgba",
+      "provenance": "owner",
+      "source": "assets_raw/ui/dino/dino_03_ptera.png",
+      "source_sha256": "d0f5e557529b005b4e3f2ac208961a24bac14186cba4abbeb6c9f4e54ff7c137"
+    },
+    {
+      "name": "dino_04_trex.webp",
+      "sha256": "b018910afb92bb616be616bff2e0faa4e726b430d6799082947154699727361b",
+      "bytes": 26038,
+      "size": [
+        256,
+        256
+      ],
+      "mode": "RGBA",
+      "quality": 100,
+      "encoding": "lossy-rgba",
+      "provenance": "owner",
+      "source": "assets_raw/ui/dino/dino_04_trex.png",
+      "source_sha256": "e08d6c258432a47a00d0dcd6a704bdd17de8a34f18067bbff1f6cbcaa6505826"
+    },
+    {
+      "name": "dino_05_trice.webp",
+      "sha256": "53c3596c5e919412d44ff6167c6030ab4dcaa54ad4d30d13fabf6d14a9b01970",
+      "bytes": 29518,
+      "size": [
+        256,
+        256
+      ],
+      "mode": "RGBA",
+      "quality": 100,
+      "encoding": "lossy-rgba",
+      "provenance": "owner",
+      "source": "assets_raw/ui/dino/dino_05_trice.png",
+      "source_sha256": "05a80dfb1153352d9e63936d7bb5c40cb0c5074aebd249ec2151f1bb8ce6a6e1"
+    },
+    {
+      "name": "dino_06_ankylo.webp",
+      "sha256": "4a3e3ad8e4122a1db096ccc48d7dede83378e663548a23389081a2a0333a2739",
+      "bytes": 31166,
+      "size": [
+        256,
+        256
+      ],
+      "mode": "RGBA",
+      "quality": 100,
+      "encoding": "lossy-rgba",
+      "provenance": "owner",
+      "source": "assets_raw/ui/dino/dino_06_ankylo.png",
+      "source_sha256": "22f529805607aabd105ceb30fef8f8134067545176c0da7afe33304e4848acbe"
+    },
+    {
+      "name": "dino_07_stego.webp",
+      "sha256": "155d6f94f9c2d20f33462611933ae66f9182f5aab0f66fe5c253bb2cf40423fa",
+      "bytes": 23092,
+      "size": [
+        256,
+        256
+      ],
+      "mode": "RGBA",
+      "quality": 100,
+      "encoding": "lossy-rgba",
+      "provenance": "owner",
+      "source": "assets_raw/ui/dino/dino_07_stego.png",
+      "source_sha256": "8c8640e937861be9d679fcea700a1cdbafdcd179625a5953a26b8093ddbde9f4"
+    },
+    {
+      "name": "dino_08_brachio.webp",
+      "sha256": "4842f12296800ef022ff4e883a0b00579ac452ebae3e1ccf27e3185431e6cb70",
+      "bytes": 31868,
+      "size": [
+        256,
+        256
+      ],
+      "mode": "RGBA",
+      "quality": 100,
+      "encoding": "lossless",
+      "provenance": "owner",
+      "source": "assets_raw/ui/dino/dino_08_brachio.png",
+      "source_sha256": "33be2f306d71e9a9fcdba566c1e1b488fa2d48d9fc5cba5d9299a358c11a2aa3"
+    },
+    {
+      "name": "dino_09_diplo.webp",
+      "sha256": "f27200fe66173daa712cb0b484ecc590db8305fa1783d9f71c04f8552f1d60a5",
+      "bytes": 25360,
+      "size": [
+        256,
+        256
+      ],
+      "mode": "RGBA",
+      "quality": 100,
+      "encoding": "lossy-rgba",
+      "provenance": "owner",
+      "source": "assets_raw/ui/dino/dino_09_diplo.png",
+      "source_sha256": "3db47d7578d6d5821c7a84bb009d3ded2bb9d4a91e99a6a39750aaa144c31ff0"
+    }
+  ]
+}

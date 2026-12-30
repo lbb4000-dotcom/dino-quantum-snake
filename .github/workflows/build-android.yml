@@ -56,32 +56,43 @@ jobs:
           import json, os, re
           from pathlib import Path
           from urllib.parse import urlsplit
+          SITE_MANIFEST_URL = "https://mamazanuda.ru/dino-snake/version.json"
+          GITHUB_MANIFEST_URL = "https://github.com/lbb4000-dotcom/dino-quantum-snake/releases/latest/download/version.json"
           def strict_https(value):
               if len(value) > 2048 or any(c in value for c in "\\#") or any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in value) or value.count("://") != 1:
                   return False
               u = urlsplit(value)
               return u.scheme == "https" and bool(u.hostname) and not u.username and not u.password and not u.fragment
           channel = os.environ["STORE_CHANNEL"]
-          manifest = os.environ.get("MANIFEST_URL", "")
-          donate = os.environ.get("DONATE_URL", "")
-          if channel == "github":
-              if not strict_https(manifest):
-                  raise SystemExit("UPDATE_MANIFEST_URL must be a non-empty strict HTTPS URL for the github profile")
-          elif channel == "rustore":
-              manifest = ""  # RuStore builds never embed a self-update endpoint.
-          else:
+          existing = os.environ.get("MANIFEST_URL", "").strip()
+          donate = os.environ.get("DONATE_URL", "").strip() or "https://mamazanuda.ru/dino-snake/"
+          if channel not in ("github", "rustore"):
               raise SystemExit("Unknown release channel")
           if donate not in ("", "https://mamazanuda.ru/dino-snake/"):
               raise SystemExit("Invalid donate address")
+          # Both channels check the same pair: fast RF mirror first, GitHub Releases as fallback.
+          # The legacy repository variable vars.UPDATE_MANIFEST_URL may already hold either URL
+          # (historically GitHub). It is reused as the matching field; no new repo variable is required.
+          primary = SITE_MANIFEST_URL
+          fallback = GITHUB_MANIFEST_URL
+          if existing:
+              if not strict_https(existing):
+                  raise SystemExit("UPDATE_MANIFEST_URL must be a strict HTTPS URL when set")
+              if existing == SITE_MANIFEST_URL:
+                  primary = existing
+              elif existing == GITHUB_MANIFEST_URL:
+                  fallback = existing
+              else:
+                  print("note: UPDATE_MANIFEST_URL is neither the RF mirror nor the GitHub manifest; using the built-in pair")
           path = Path("project.godot")
           text = path.read_text(encoding="utf-8")
-          for key, value in (("store_channel", channel), ("manifest_url", manifest), ("donate_url", donate)):
+          for key, value in (("store_channel", channel), ("manifest_url", primary), ("fallback_manifest_url", fallback), ("donate_url", donate)):
               pattern = re.compile(r'^' + re.escape(key) + r'="[^"\r\n]*"$', re.M)
               if len(pattern.findall(text)) != 1:
                   raise SystemExit(f"project.godot must contain exactly one {key} setting")
               text = pattern.sub(lambda m, k=key, v=value: k + "=" + json.dumps(v), text)
           path.write_text(text, encoding="utf-8")
-          print("profile=%s manifest_url=%s donate_url=%s" % (channel, manifest or "(empty)", donate or "(empty)"))
+          print("profile=%s manifest_url=%s fallback_manifest_url=%s donate_url=%s" % (channel, primary, fallback, donate or "(empty)"))
           PY
           godot --headless --import
           godot --headless --script res://tests/run.gd | tee "$RUNNER_TEMP/test.log"
@@ -92,7 +103,7 @@ jobs:
         env:
           RELEASE_KEYSTORE_B64: ${{ secrets.RELEASE_KEYSTORE_B64 }}
           DINO_PASS: ${{ secrets.RELEASE_KEYSTORE_PASS }}
-          RELEASE_APK_URL: "https://github.com/${{ github.repository }}/releases/download/v2.5.0/DinoQuantum-v2.5.0-github.apk"
+          RELEASE_APK_URL: "https://github.com/${{ github.repository }}/releases/download/v2.6.0/DinoQuantum-v2.6.0-github.apk"
         run: |
           set -euo pipefail
           umask 077
@@ -113,19 +124,32 @@ jobs:
           python3 - <<'PY'
           import json, os, re
           from pathlib import Path
+          from urllib.parse import urlsplit
+          SITE_MANIFEST_URL = "https://mamazanuda.ru/dino-snake/version.json"
+          GITHUB_MANIFEST_URL = "https://github.com/lbb4000-dotcom/dino-quantum-snake/releases/latest/download/version.json"
+          def strict_https(value):
+              if len(value) > 2048 or any(c in value for c in "\\#") or any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in value) or value.count("://") != 1:
+                  return False
+              u = urlsplit(value)
+              return u.scheme == "https" and bool(u.hostname) and not u.username and not u.password and not u.fragment
           channel = "rustore"
-          donate = os.environ.get("DONATE_URL", "")
+          donate = os.environ.get("DONATE_URL", "").strip() or "https://mamazanuda.ru/dino-snake/"
           if donate not in ("", "https://mamazanuda.ru/dino-snake/"):
               raise SystemExit("Invalid donate address")
+          # RuStore builds check updates too: the update action opens only the RuStore page, never an APK.
+          primary = SITE_MANIFEST_URL
+          fallback = GITHUB_MANIFEST_URL
+          if not (strict_https(primary) and strict_https(fallback)):
+              raise SystemExit("Manifest endpoints must be strict HTTPS URLs")
           path = Path("project.godot")
           text = path.read_text(encoding="utf-8")
-          for key, value in (("store_channel", channel), ("manifest_url", ""), ("donate_url", donate)):
+          for key, value in (("store_channel", channel), ("manifest_url", primary), ("fallback_manifest_url", fallback), ("donate_url", donate)):
               pattern = re.compile(r'^' + re.escape(key) + r'="[^"\r\n]*"$', re.M)
               if len(pattern.findall(text)) != 1:
                   raise SystemExit(f"project.godot must contain exactly one {key} setting")
               text = pattern.sub(lambda m, k=key, v=value: k + "=" + json.dumps(v), text)
           path.write_text(text, encoding="utf-8")
-          print("profile=%s manifest_url=(empty) donate_url=%s" % (channel, donate or "(empty)"))
+          print("profile=%s manifest_url=%s fallback_manifest_url=%s donate_url=%s" % (channel, primary, fallback, donate or "(empty)"))
           PY
           godot --headless --export-release Android build/unsigned.apk
       - name: Sign and verify RuStore profile
@@ -145,11 +169,11 @@ jobs:
           python3 tools/package_android.py --profile rustore
       - uses: actions/upload-artifact@v4
         with:
-          name: DinoQuantum-v2.5.0
+          name: DinoQuantum-v2.6.0
           if-no-files-found: error
           path: |
-            build/DinoQuantum-v2.5.0-github.apk
-            build/DinoQuantum-v2.5.0-rustore.apk
+            build/DinoQuantum-v2.6.0-github.apk
+            build/DinoQuantum-v2.6.0-rustore.apk
             build/version.json
       - name: Publish tagged GitHub APK and manifest
         if: startsWith(github.ref, 'refs/tags/v')
@@ -166,8 +190,8 @@ jobs:
           manifest = json.loads(Path("build/version.json").read_text(encoding="utf-8"))
           tag = os.environ["TAG"]
           expected = f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/releases/download/{tag}/DinoQuantum-{tag}-github.apk"
-          if manifest["version"] != "2.5.0" or manifest["version_code"] != 20:
-              raise SystemExit("version.json does not describe 2.5.0 / 20")
+          if manifest["version"] != "2.6.0" or manifest["version_code"] != 21:
+              raise SystemExit("version.json does not describe 2.6.0 / 21")
           if manifest["apk_url"] != expected:
               raise SystemExit(f"version.json apk_url {manifest['apk_url']} does not match release asset {expected}")
           asset = Path("build") / f"DinoQuantum-{tag}-github.apk"

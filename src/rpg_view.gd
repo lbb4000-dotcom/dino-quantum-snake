@@ -2,7 +2,15 @@ extends Node2D
 
 const PROFILE = preload("res://src/bonus_profile.gd")
 const CARD := preload("res://src/perk_card.gd")
-const DINO := preload("res://assets/arena/dinos.svg")
+const DINO_ART: Array[Texture2D] = [
+	preload("res://assets/ui/dino/dino_00_raptor.webp"),preload("res://assets/ui/dino/dino_01_spino.webp"),
+	preload("res://assets/ui/dino/dino_02_mosa.webp"),preload("res://assets/ui/dino/dino_03_ptera.webp"),
+	preload("res://assets/ui/dino/dino_04_trex.webp"),preload("res://assets/ui/dino/dino_05_trice.webp"),
+	preload("res://assets/ui/dino/dino_06_ankylo.webp"),preload("res://assets/ui/dino/dino_07_stego.webp"),
+	preload("res://assets/ui/dino/dino_08_brachio.webp"),preload("res://assets/ui/dino/dino_09_diplo.webp")]
+# A 256 px owner WebP companion is drawn at 62.4 px in the arena, matching the old 96 px
+# vector frame at 0.65. One precomputed scalar keeps paint() allocation-free.
+const BUDDY_SCALE := 62.4/256.0
 const GEAR := preload("res://assets/arena/gear.svg")
 const ORB_MINE := preload("res://assets/arena/orb_mine.svg")
 const HALO := preload("res://assets/arena/halo.svg")
@@ -62,12 +70,12 @@ func setup(layer: CanvasLayer,b: PROFILE) -> void:
 	pulse = make(preload("res://assets/arena/ring.svg"),1,0,self,Color("ffab38"))
 	orb = make(ORB_MINE,2,0,self)
 	orb.scale = Vector2.ONE*38/96.0
-	buddy = make(DINO,10,b.companion,self,Color("ffde70"))
-	buddy.scale = Vector2.ONE*0.65
+	buddy = make(DINO_ART[clampi(b.companion,0,DINO_ART.size()-1)],1,0,self,Color("ffde70"))
+	buddy.scale = Vector2.ONE*BUDDY_SCALE
 	buddy.modulate.a = 1.0 if b.companion>=0 else 0.0
 	for i: int in 4:
-		var piece := make(GEAR,12,b.slots[i],self,GearCatalog.TINT[b.rank[i]])
-		piece.modulate.a = (1 if b.slots[i]>=0 else 0) if i in [0,2] else 0
+		var piece := make(GEAR,12,b.slots[i],self,Color.WHITE)
+		piece.modulate.a = 1 if b.slots[i]>=0 else 0
 		gear.append(piece)
 	for i: int in 5:
 		var bolt := make(preload("res://assets/arena/bolt.svg"),1,0,self,Color("8affff"))
@@ -119,7 +127,7 @@ func paint(s: Simulation) -> void:
 	orb.position = d.orbit
 	orb.modulate.a = 1 if d.mask&32 else 0
 	buddy.position = d.buddy
-	buddy.scale.x = -0.65 if dir.x<0 else 0.65
+	buddy.scale.x = -BUDDY_SCALE if dir.x<0.0 else BUDDY_SCALE
 	pulse.position = d.wave_center
 	pulse.scale = Vector2.ONE*2.0*d.wave_size*(1-d.pulse/24.0)/pulse.texture.get_width()
 	pulse.modulate.a = d.pulse/24.0
@@ -135,12 +143,12 @@ func paint(s: Simulation) -> void:
 	gear[0].scale = Vector2(length*1.22,56*t.girth)/96
 	gear[0].rotation = t.angle
 	if b.reach:
-		gear[0].modulate = Color(1.9,1.8,1.25) if on else GearCatalog.TINT[b.rank[0]]
-	gear[1].position = t.body[5]
+		gear[0].modulate = Color(1.35,1.35,1.18) if on else Color.WHITE
+	# All four attachments stay in native material colours. Armor sits behind
+	# the neck and core on the chest links, clear of the face at body[0].
+	gear[1].position = t.body[mini(7,t.count-1)]
 	gear[2].position = t.body[t.count-1]
-	gear[3].position = t.body[2]
-	gear[1].modulate.a = 0
-	gear[3].modulate.a = 0
+	gear[3].position = t.body[mini(3,t.count-1)]
 	for i: int in range(1,4):
 		gear[i].scale = Vector2.ONE*t.girth*(0.39+0.05*sin(s.tick*0.13) if i==3 else 0.57)
 		gear[i].rotation = (t.body[t.count-2]-gear[i].position).angle() if i==2 else t.angle

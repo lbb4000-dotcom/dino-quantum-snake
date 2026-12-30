@@ -7,6 +7,7 @@ param(
     [string]$Godot = $env:DINO_GODOT,
     [string]$Python = $env:DINO_PYTHON,
     [string]$ManifestUrl = $env:DINO_MANIFEST_URL,
+    [string]$FallbackManifestUrl = $env:DINO_FALLBACK_MANIFEST_URL,
     [string]$DonateUrl = $env:DINO_DONATE_URL,
     [string]$ReleaseApkUrl = $env:DINO_RELEASE_APK_URL
 )
@@ -44,6 +45,7 @@ if ([string]::IsNullOrWhiteSpace($env:ANDROID_HOME) -or !(Test-Path -LiteralPath
 }
 $env:PYTHONIOENCODING = 'utf-8'
 
+$primaryManifest = 'https://mamazanuda.ru/dino-snake/version.json'
 $githubManifest = 'https://github.com/lbb4000-dotcom/dino-quantum-snake/releases/latest/download/version.json'
 $donateDefault = 'https://mamazanuda.ru/dino-snake/'
 $config = Join-Path $root 'project.godot'
@@ -69,12 +71,14 @@ function Set-QuotedSetting([string]$text, [string]$key, [string]$value) {
     return $text.Substring(0, $m.Index) + $key + '="' + $value + '"' + $text.Substring($m.Index + $m.Length)
 }
 
-function Set-ProjectProfile([string]$channel, [string]$manifest, [string]$donate) {
+function Set-ProjectProfile([string]$channel, [string]$manifest, [string]$fallback, [string]$donate) {
     # Always start from the byte-exact clean source so one profile cannot leak into the next one.
+    # Both release channels embed the fast RF mirror as primary and GitHub Releases as fallback.
     [IO.File]::WriteAllBytes($config, $originalBytes)
     $text = [IO.File]::ReadAllText($config, [Text.Encoding]::UTF8)
     $text = Set-QuotedSetting $text 'store_channel' $channel
     $text = Set-QuotedSetting $text 'manifest_url' $manifest
+    $text = Set-QuotedSetting $text 'fallback_manifest_url' $fallback
     $text = Set-QuotedSetting $text 'donate_url' $donate
     [IO.File]::WriteAllText($config, $text, $utf8)
 }
@@ -106,21 +110,22 @@ try {
     $sec = Get-Content -LiteralPath $secret | ConvertTo-SecureString
     $env:DINO_PASS = [Net.NetworkCredential]::new('', $sec).Password
     foreach ($name in $profiles) {
+        $donate = if ([string]::IsNullOrWhiteSpace($DonateUrl)) { $donateDefault } else { $DonateUrl }
+        $manifest = if ([string]::IsNullOrWhiteSpace($ManifestUrl)) { $primaryManifest } else { $ManifestUrl }
+        $fallback = if ([string]::IsNullOrWhiteSpace($FallbackManifestUrl)) { $githubManifest } else { $FallbackManifestUrl }
         if ($name -eq 'github') {
-            $manifest = if ([string]::IsNullOrWhiteSpace($ManifestUrl)) { $githubManifest } else { $ManifestUrl }
-            $donate = if ([string]::IsNullOrWhiteSpace($DonateUrl)) { $donateDefault } else { $DonateUrl }
-            Set-ProjectProfile 'github' $manifest $donate
+            Set-ProjectProfile 'github' $manifest $fallback $donate
             if ([string]::IsNullOrWhiteSpace($ReleaseApkUrl)) { Remove-Item Env:RELEASE_APK_URL -ErrorAction SilentlyContinue } else { $env:RELEASE_APK_URL = $ReleaseApkUrl }
         } elseif ($name -eq 'rustore') {
-            $donate = if ([string]::IsNullOrWhiteSpace($DonateUrl)) { $donateDefault } else { $DonateUrl }
-            Set-ProjectProfile 'rustore' '' $donate
+            # RuStore also checks the manifests quietly and manually; its update button opens only the store page.
+            Set-ProjectProfile 'rustore' $manifest $fallback $donate
             Remove-Item Env:RELEASE_APK_URL -ErrorAction SilentlyContinue
         } else {
             # local: export the clean checked-in defaults exactly as they are in Git.
             [IO.File]::WriteAllBytes($config, $originalBytes)
             Remove-Item Env:RELEASE_APK_URL -ErrorAction SilentlyContinue
         }
-        Write-Host "=== DinoQuantum v2.5.0 build profile: $name ==="
+        Write-Host "=== DinoQuantum v2.6.0 build profile: $name ==="
         Invoke-BuildTool $Godot @('--headless', '--path', $root, '--export-release', 'Android', "$root/build/unsigned.apk")
         Invoke-BuildTool $Python @("$root/tools/package_android.py", '--profile', $name)
         [IO.File]::WriteAllBytes($config, $originalBytes)

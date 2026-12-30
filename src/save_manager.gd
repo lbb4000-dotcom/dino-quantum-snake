@@ -22,7 +22,7 @@ func blank() -> Dictionary:
 		"talents":[0,0,0,0,0,0],"inventory":[],"equipped":[-1,-1,-1,-1],"chest_pity":0,
 		"unlocked_skins":1,"active_skin":0,"medals_mask":0,
 		"settings":{"music_volume":0.85,"sfx_volume":0.90,"graphics_mode":0,"season_mode":0,"tap":false,"music_muted":false,"sfx_muted":false,"vibration":true,"debug_hud":false,"language":"auto"},
-		"stats":{"crowns":0,"fusions":0,"peak_cups":0,"fully_equipped":0,"kills":0,"head_eats":0,"bosses_defeated":0,"eggs_cracked":0,"contracts_done":0,"best_level":1,"best_score":0,"runs":0}
+		"stats":{"crowns":0,"fusions":0,"peak_cups":0,"fully_equipped":0,"kills":0,"head_eats":0,"bosses_defeated":0,"eggs_cracked":0,"contracts_done":0,"best_level":1,"best_score":0,"runs":0,"arena_wins":0,"arena_streak":0}
 	}
 
 func _init(folder: String = "user://") -> void:
@@ -166,7 +166,7 @@ func restore() -> void:
 		return
 	if valid(raw):
 		decode(raw)
-		if data.xp!=raw.get("xp") or data.pilot_level!=raw.get("pilot_level") or data.pilot_paid!=raw.get("pilot_paid") or not raw.settings.has("music_volume") or not raw.settings.has("sfx_volume") or not raw.settings.has("language") or data.settings.language!=raw.settings.get("language") or not raw.has("prologue_seen") or not raw.stage_stars is Array or raw.stage_stars.size()!=30 or data.unlocked_stage!=raw.get("unlocked_stage") or not raw.has("titan_stars") or not raw.has("titan_mode") or not raw.has("base_tasks_mask") or not raw.has("seasons_seen_mask") or data.seasons_seen_mask!=raw.get("seasons_seen_mask") or not raw.has("tutorial_done") or not raw.has("welcome_gift_done"):
+		if data.xp!=raw.get("xp") or data.pilot_level!=raw.get("pilot_level") or data.pilot_paid!=raw.get("pilot_paid") or not raw.settings.has("music_volume") or not raw.settings.has("sfx_volume") or not raw.settings.has("language") or data.settings.language!=raw.settings.get("language") or not raw.has("prologue_seen") or not raw.stage_stars is Array or raw.stage_stars.size()!=30 or data.unlocked_stage!=raw.get("unlocked_stage") or not raw.has("titan_stars") or not raw.has("titan_mode") or not raw.has("base_tasks_mask") or not raw.has("seasons_seen_mask") or data.seasons_seen_mask!=raw.get("seasons_seen_mask") or not raw.has("tutorial_done") or not raw.has("welcome_gift_done") or not raw.stats.has("arena_wins") or not raw.stats.has("arena_streak"):
 			save()
 		return
 	raw = read(path+".bak")
@@ -285,7 +285,10 @@ func settle(s: Simulation, won: bool, dead: bool) -> Dictionary:
 	var g := s.goals
 	var m := s.mission
 	var titan: bool = m!=null and m.titan_mode
+	var tournament: bool = s.tournament_mode
 	if g.settled or (m and (((titan and not titan_unlocked(m.sector)) or (not titan and not open(m.number()))) or won!=(m.phase==Mission.Phase.WON))):
+		return {}
+	if tournament and ((won and s.tournament_phase!=Simulation.TournamentPhase.WON) or (not won and s.tournament_phase==Simulation.TournamentPhase.WON)):
 		return {}
 	g.settled = true
 	var earned := 0
@@ -293,6 +296,7 @@ func settle(s: Simulation, won: bool, dead: bool) -> Dictionary:
 	var money := 0
 	var cups := 0
 	var xp := 0
+	var streak_bonus := false
 	if m:
 		if won:
 			var id := m.number()
@@ -313,6 +317,25 @@ func settle(s: Simulation, won: bool, dead: bool) -> Dictionary:
 		else:
 			money = mini(20,s.run_coins)
 			xp = mini(20,s.score/4)
+	elif tournament:
+		if won:
+			# Arena Champion: a higher base purse, then the same coin bonuses as every other run.
+			money = 120
+			cups = 35
+			xp = 120
+			data.stats.arena_wins += 1
+			data.stats.arena_streak += 1
+			streak_bonus = data.stats.arena_streak%3==0
+			if streak_bonus:
+				data.free_chests += 1
+		else:
+			data.stats.arena_streak = 0
+			if s.tick>=1200:
+				money = clampi(18+s.run_coins/4+s.kills,18,65)+g.bonus
+				xp = 10+mini(90,s.score/6+3*s.kills+g.done*5)
+				cups = g.delta(dead,s.tick)
+			elif dead:
+				cups = -10 if g.place>5 else 0
 	else:
 		if s.tick>=1200:
 			money = clampi(18+s.run_coins/4+s.kills,18,65)+g.bonus
@@ -350,7 +373,7 @@ func settle(s: Simulation, won: bool, dead: bool) -> Dictionary:
 		data.free_chests += 1
 		gift = true
 	save()
-	return {"dead":dead,"last_cause":s.last_cause,"coins":money,"xp":xp,"cups":cups,"stars":earned,"fresh":fresh,"place":g.place,"best":g.best,"kills":s.kills,"contracts":g.done,"score":s.score,"welcome_gift":gift}
+	return {"dead":dead,"last_cause":s.last_cause,"coins":money,"xp":xp,"cups":cups,"stars":earned,"fresh":fresh,"place":g.place,"best":g.best,"kills":s.kills,"contracts":g.done,"score":s.score,"welcome_gift":gift,"tournament":tournament,"arena_won":tournament and won,"arena_wins":data.stats.arena_wins,"arena_streak":data.stats.arena_streak,"streak_bonus":streak_bonus,"survivors":s.alive}
 
 const BASIC := [0,1,3,4,6,7,9,10]
 

@@ -2,7 +2,7 @@ config_version=5
 
 [application]
 config/name="Квантовый Дино-Змей"
-config/version="2.5.0"
+config/version="2.6.0"
 run/main_scene="res://splash.tscn"
 run/max_fps=60
 config/features=PackedStringArray("4.4", "GL Compatibility")
@@ -34,4 +34,5 @@ environment/defaults/default_clear_color=Color(0.0196,0.0314,0.0863,1)
 [release]
 store_channel="github"
 manifest_url=""
+fallback_manifest_url=""
 donate_url="https://mamazanuda.ru/dino-snake/"

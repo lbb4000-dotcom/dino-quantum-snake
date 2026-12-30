@@ -1,10 +1,12 @@
 """Finalize Godot's non-Gradle Android export. Only the unsigned copy changes.
 
 Two release profiles are built from the same code with the same certificate:
-  --profile github   -> build/DinoQuantum-v2.5.0-github.apk  (in-app GitHub updates, writes build/version.json)
-  --profile rustore  -> build/DinoQuantum-v2.5.0-rustore.apk (no self-update endpoint, RuStore reviews)
-  --profile local    -> build/DinoQuantum-v2.5.0.apk
-The caller must export the matching project.godot release settings before running this tool.
+  --profile github   -> build/DinoQuantum-v2.6.0-github.apk  (in-app updates from the manifest, writes build/version.json)
+  --profile rustore  -> build/DinoQuantum-v2.6.0-rustore.apk (same manifest check, updates open strictly RUSTORE_URL, never APK)
+  --profile local    -> build/DinoQuantum-v2.6.0.apk
+Both release profiles embed the same two HTTPS manifest endpoints: the fast RF mirror is primary
+and the GitHub Releases manifest is the automatic fallback. The caller must export the matching
+project.godot release settings before running this tool.
 """
 import argparse
 import hashlib
@@ -25,22 +27,24 @@ JAVA = Path(os.environ["JAVA_HOME"]) / "bin"
 BT = Path(os.environ["ANDROID_HOME"]) / "build-tools/34.0.0"
 SIGN = (JAVA / ("java" + EXE), "-jar", BT / "lib/apksigner.jar")
 
-VERSION = "2.5.0"
-CODE = 20
+VERSION = "2.6.0"
+CODE = 21
 TAG = "v" + VERSION
 SIGNER_SHA256 = "94ee52201e698ffb7f0a55eb01e2e0f4e79a9e020d928b81d107bd65f57a739a"
 PACKAGE = "org.dinoquantum.squad"
 DONATE_URL = "https://mamazanuda.ru/dino-snake/"
 RELEASES_REPO = "lbb4000-dotcom/dino-quantum-snake"
 PROFILES = {
-    "local": "DinoQuantum-v2.5.0.apk",
-    "github": "DinoQuantum-v2.5.0-github.apk",
-    "rustore": "DinoQuantum-v2.5.0-rustore.apk",
+    "local": "DinoQuantum-v2.6.0.apk",
+    "github": "DinoQuantum-v2.6.0-github.apk",
+    "rustore": "DinoQuantum-v2.6.0-rustore.apk",
 }
-GITHUB_APK = "DinoQuantum-v2.5.0-github.apk"
+GITHUB_APK = "DinoQuantum-v2.6.0-github.apk"
+PRIMARY_MANIFEST_URL = "https://mamazanuda.ru/dino-snake/version.json"
 GITHUB_MANIFEST_URL = "https://github.com/lbb4000-dotcom/dino-quantum-snake/releases/latest/download/version.json"
-RELEASE_APK_URL = "https://github.com/lbb4000-dotcom/dino-quantum-snake/releases/download/v2.5.0/DinoQuantum-v2.5.0-github.apk"
-NOTES = "Полная русская и английская локализация: Авто, Русский или English в Настройках. Свежий взгляд на знакомый отряд!"
+RUSTORE_URL = "https://www.rustore.ru/catalog/app/org.dinoquantum.squad"
+RELEASE_APK_URL = "https://github.com/lbb4000-dotcom/dino-quantum-snake/releases/download/v2.6.0/DinoQuantum-v2.6.0-github.apk"
+NOTES = "Иллюстрированная Дино-База с 10 динозаврами и живой парк у водопада стали ещё ярче! Открывай полноэкранный интерактивный Парк Динозавров: дотронься до любимца — и он ответит живой покадровой анимацией, а Артём и профессор Ирина расскажут о нём. На Карте биомов тебя ждут 5 боссов Кампании, а в бою и наградах — Квантовый Турнир. Прокачивай питомцев в RPG-Ангаре, коллекционируй награды и бейджи. Тихая проверка обновлений подскажет, когда выйдет новая версия. В канале RuStore обновления открываются строго в магазине."
 
 def run(*args):
     return subprocess.check_output(args, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
@@ -88,9 +92,16 @@ def strict_https(url):
     return parsed.scheme == "https" and bool(parsed.hostname) and not parsed.username and not parsed.password and not parsed.fragment
 
 def endpoints(config, profile):
-    """Check the release endpoints embedded in project.godot against the build profile."""
+    """Check the release endpoints embedded in project.godot against the build profile.
+
+    Both release channels check the same manifests: the fast RF mirror first and the GitHub
+    Releases copy as automatic fallback. Only strict HTTPS URLs without credentials are accepted.
+    The RuStore profile deliberately has no APK download endpoint: its update button opens
+    RUSTORE_URL inside the store, so a self-update APK URL is never embedded for that channel.
+    """
     channel = release_url(config, "store_channel")
     manifest_url = release_url(config, "manifest_url")
+    fallback_url = release_url(config, "fallback_manifest_url")
     donate_url = release_url(config, "donate_url")
     if donate_url not in ("", DONATE_URL):
         raise ValueError("donate_url must be empty or https://mamazanuda.ru/dino-snake/")
@@ -98,15 +109,18 @@ def endpoints(config, profile):
         parsed = urlsplit(donate_url)
         if parsed.scheme != "https" or parsed.netloc != "mamazanuda.ru" or parsed.path != "/dino-snake/" or parsed.username or parsed.password or parsed.query or parsed.fragment:
             raise ValueError("Unexpected donate URL")
-    if profile == "github":
-        if channel != "github" or not manifest_url or not strict_https(manifest_url):
-            raise ValueError("github profile requires store_channel=github and a non-empty strict HTTPS manifest_url")
-    elif profile == "rustore":
-        if channel != "rustore" or manifest_url != "":
-            raise ValueError("rustore profile requires store_channel=rustore and manifest_url=\"\"")
-    elif channel not in ("github", "rustore") or (manifest_url and not strict_https(manifest_url)):
-        raise ValueError("local profile requires store_channel github/rustore and an empty or strict HTTPS manifest_url")
-    return channel, manifest_url, donate_url
+    if profile in ("github", "rustore"):
+        if channel != profile:
+            raise ValueError("%s profile requires store_channel=%s" % (profile, profile))
+        if not strict_https(manifest_url) or manifest_url != PRIMARY_MANIFEST_URL:
+            raise ValueError("%s profile requires strict HTTPS primary manifest_url=%s" % (profile, PRIMARY_MANIFEST_URL))
+        if not strict_https(fallback_url) or fallback_url != GITHUB_MANIFEST_URL:
+            raise ValueError("%s profile requires strict HTTPS fallback_manifest_url=%s" % (profile, GITHUB_MANIFEST_URL))
+        if channel == "rustore" and GITHUB_APK in (manifest_url, fallback_url):
+            raise ValueError("rustore profile must never embed an APK download URL")
+    elif channel not in ("github", "rustore") or (manifest_url and not strict_https(manifest_url)) or (fallback_url and not strict_https(fallback_url)):
+        raise ValueError("local profile requires store_channel github/rustore and empty or strict HTTPS manifest URLs")
+    return channel, manifest_url, fallback_url, donate_url
 
 def github_release_url():
     """Direct GitHub Release asset URL written to version.json (may be overridden only by another GitHub release URL with the exact asset name)."""
@@ -146,8 +160,26 @@ def verify(path, profile):
             raise ValueError("ABI / CRC")
         if any(s in n.lower() for n in names for s in ("assets_raw", ".jpg", ".jpeg", "keystore", ".p12", "assets/tests/", "assets/tools/")):
             raise ValueError("Unexpected private or test files")
-        pictures = "artem_hero tema_shield tihomir yana doctor_ekaterina professor_irina villain_leonid app_emblem credits_duo".split()
-        scenes = "scene_01_base_hub scene_02_prologue_morning scene_03_prologue_invasion scene_04_prologue_launch scene_05_season2_lava scene_06_season3_ice scene_07_season45_storm_citadel scene_08_finale_tea scene_09_prologue_irina scene_10_prologue_alarm".split()
+        pictures = ("artem_hero tema_shield tihomir yana doctor_ekaterina professor_irina villain_leonid app_emblem credits_duo hangar_dino "
+                    "chest_common chest_gold talent_0_length talent_1_dash talent_2_magnet talent_3_charge talent_4_guard talent_5_coins "
+                    "gear_00_fangs gear_01_cryo gear_02_blade gear_03_carbon gear_04_ankylo gear_05_aegis "
+                    "gear_06_raptor gear_07_turbine gear_08_supernova gear_09_greed gear_10_magnet gear_11_metatron "
+                    "dino_00_raptor dino_01_spino dino_02_mosa dino_03_ptera dino_04_trex "
+                    "dino_05_trice dino_06_ankylo dino_07_stego dino_08_brachio dino_09_diplo "
+                    "dino_00_raptor_action dino_01_spino_action dino_02_mosa_action dino_03_ptera_action dino_04_trex_action "
+                    "dino_05_trice_action dino_06_ankylo_action dino_07_stego_action dino_08_brachio_action dino_09_diplo_action "
+                    "dino_00_raptor_walk1 dino_00_raptor_walk2 dino_00_raptor_trans "
+                    "dino_01_spino_walk1 dino_01_spino_walk2 dino_01_spino_trans "
+                    "dino_04_trex_walk1 dino_04_trex_walk2 dino_04_trex_trans "
+                    "dino_05_trice_walk1 dino_05_trice_walk2 dino_05_trice_trans "
+                    "dino_06_ankylo_walk1 dino_06_ankylo_walk2 dino_06_ankylo_trans "
+                    "dino_07_stego_walk1 dino_07_stego_walk2 dino_07_stego_trans "
+                    "dino_08_brachio_walk1 dino_08_brachio_walk2 dino_08_brachio_trans "
+                    "dino_09_diplo_walk1 dino_09_diplo_walk2 dino_09_diplo_trans "
+                    "dino_02_mosa_swim dino_02_mosa_peak dino_02_mosa_splash_dive "
+                    "dino_03_ptera_takeoff dino_03_ptera_flight_up dino_03_ptera_flight_down "
+                    "boss_0_raptor boss_1_spino boss_2_mosa boss_3_ptera boss_4_rex arena_crown").split()
+        scenes = "scene_01_base_hub scene_02_prologue_morning scene_03_prologue_invasion scene_04_prologue_launch scene_05_season2_lava scene_06_season3_ice scene_07_season45_storm_citadel scene_08_finale_tea scene_09_prologue_irina scene_10_prologue_alarm scene_11_dino_park".split()
         brand = "mamazanuda_logo".split()
         music = "menu jungle lava ice storm boss final_boss credits start fail hub".split()
         jingles = "jingle_victory jingle_boss_win jingle_chest_legend jingle_fail".split()
@@ -165,20 +197,22 @@ def verify(path, profile):
             track = f"{stem}.ogg"
             if "assets/assets/audio/music/"+track+".import" not in names or not any("/"+track+"-" in n and n.endswith(".oggvorbisstr") for n in names):
                 raise ValueError(track)
-        if sum(n.endswith(".sample") for n in names)!=24:
+        if sum(n.endswith(".sample") for n in names)!=27:
             raise ValueError("SFX count")
         webp_present = sum(1 for stem in pictures + scenes + brand if any("/"+stem+".webp-" in n and n.endswith(".ctex") for n in names))
         ogg_present = sum(1 for stem in ["bgm_"+s for s in music]+jingles if any("/"+stem+".ogg-" in n and n.endswith(".oggvorbisstr") for n in names))
-        if webp_present != 20 or ogg_present != 15:
+        if webp_present != 98 or ogg_present != 15:
             raise ValueError("WebP/OGG count")
     if path.stat().st_size > 150_000_000:
         raise ValueError("APK too large")
-    if len(pictures) + len(scenes) + len(brand) != 20:
+    if len(pictures) + len(scenes) + len(brand) != 98:
         raise ValueError("WebP total")
     config = (ROOT / "project.godot").read_text(encoding="utf-8")
-    channel, manifest_url, donate_url = endpoints(config, profile)
-    print("CRC, zipalign, ARM32 + ARM64, 20 WebP, 15 OGG, 24 WAV, VIBRATE + INTERNET only, no raw files, safe endpoints: OK")
-    print("profile=%s store_channel=%s manifest_url=%s donate_url=%s" % (profile, channel, manifest_url or '""', donate_url or '""'))
+    channel, manifest_url, fallback_url, donate_url = endpoints(config, profile)
+    if profile == "rustore":
+        print("RuStore update route: manual and silent checks use the manifests; update action opens only %s, never apk_url or a downloaded APK" % RUSTORE_URL)
+    print("CRC, zipalign, ARM32 + ARM64, 98 WebP, 15 OGG, 27 WAV, VIBRATE + INTERNET only, no raw files, safe endpoints: OK")
+    print("profile=%s store_channel=%s manifest_url=%s fallback_manifest_url=%s donate_url=%s" % (profile, channel, manifest_url or '""', fallback_url or '""', donate_url or '""'))
     print("bytes", path.stat().st_size, "SHA256", hashlib.sha256(path.read_bytes()).hexdigest())
 
 def main():

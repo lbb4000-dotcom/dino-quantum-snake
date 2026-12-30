@@ -13,7 +13,9 @@ const CUES: Array[AudioStream] = [
 	preload("res://assets/audio/sfx/laser.wav"), preload("res://assets/audio/sfx/shatter.wav"),
 	preload("res://assets/audio/sfx/fanfare.wav"), preload("res://assets/audio/sfx/star_pop.wav"),
 	preload("res://assets/audio/sfx/firework.wav"), preload("res://assets/audio/sfx/level_up.wav"),
-	preload("res://assets/audio/sfx/chest_open.wav"), preload("res://assets/audio/sfx/boss_warn.wav")]
+	preload("res://assets/audio/sfx/chest_open.wav"), preload("res://assets/audio/sfx/boss_warn.wav"),
+	preload("res://assets/audio/sfx/roar.wav"), preload("res://assets/audio/sfx/splash.wav"),
+	preload("res://assets/audio/sfx/munch.wav")]
 var volume := 0.90:
 	set(value):
 		volume = clampf(value,0,1)

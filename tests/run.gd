@@ -3,7 +3,7 @@ const PROFILE = preload("res://src/bonus_profile.gd")
 
 var passed: int = 0
 var failed: int = 0
-var PASSED_EXPECTED: int = 708
+var PASSED_EXPECTED: int = 893
 var begin_us: int = 0
 
 func _initialize() -> void:
@@ -203,10 +203,12 @@ func regressions(arena: Node2D) -> void:
 	check(arena.hud.score.shown==2 and arena.hud.ram.shown==1 and preload("res://src/digits.gdshader").code.contains("1.0 - UV.y"),"upright digits and trimming")
 	arena.exit_requested.connect(mark_exit)
 	arena.back()
+	var paused_once: bool = arena.hud.paused and exits==0
 	arena.back()
-	check(arena.hud.paused and exits==1,"double back exits")
+	check(paused_once and not arena.hud.paused and exits==0,"v2.9 Back pauses an active fight and resumes a paused one without exiting")
+	arena.back()
 	arena.touch(9,arena.hud.exit_box.get_center(),true)
-	check(exits==2,"exit button")
+	check(exits==1,"v2.9 explicit В МЕНЮ pause action is the only pointer exit; exits=%d" % exits)
 	arena.freeze(false)
 	var mouse := InputEventMouseMotion.new()
 	mouse.position = arena.pilot.center
@@ -505,14 +507,14 @@ func navigation() -> void:
 		var stream: AudioStreamOggVorbis = rack.track_stream(idx)
 		valid = valid and stream!=null and voice.stream==stream and stream.loop==(idx not in rack.ONE_SHOT) and stream.get_length()>1.0 and voice.bus==&"Music"
 	check(valid and absf(rack.voices[9].stream.get_length()-5)<0.1,"15 OGG load lazily on Music, five one-shots never loop, HUB loop on Home")
-	check(menu.CREATOR==Rect2(43,611,515,73) and menu.SETTINGS.position.y==611 and menu.EXIT.position.y==611 and menu.SETTINGS.size.y==73 and menu.EXIT.size.y==73 and menu.EMBLEM_CENTER.y==358,"Home footer and emblem alignment")
+	check(menu.MEDALS_BOX==Rect2(43,611,251,73) and menu.ABOUT_HOME_BOX==Rect2(307,611,251,73) and menu.SETTINGS.position.y==611 and menu.EXIT.position.y==611 and menu.SETTINGS.size.y==73 and menu.EXIT.size.y==73 and menu.EMBLEM_CENTER.y==358,"Home footer: MEDALS and ABOUT are independent buttons aligned with SETTINGS, EXIT and the emblem")
 	var aligned: bool = menu.BACK==Rect2(48,580,290,76) and menu.SKIP==Rect2(354,580,236,76) and menu.SHOP==menu.SKIP and menu.NEXT==Rect2(606,580,616,76)
 	for page: int in [menu.Screen.BRIEF,menu.Screen.RETRY,menu.Screen.VICTORY,menu.Screen.FINAL,menu.Screen.RESULTS]:
 		menu.screen = page
 		aligned = aligned and menu.back_box()==menu.BACK
 	menu.screen = menu.Screen.HOME
 	check(aligned,"Brief, retry, victory, final and results footer alignment")
-	check(menu.PET.position.y==menu.BACK.position.y and menu.PET.size.y==76 and menu.WALLET==Rect2(950,44,224,54) and menu.chest_text(2,true)=="ОТКРЫТЬ КЛЮЧОМ ×2","base footer, wallet and key count")
+	check(menu.PET==Rect2(936,570,266,64) and menu.WALLET==Rect2(1010,44,226,54) and menu.chest_text(2,true)=="ОТКРЫТЬ КЛЮЧОМ ×2","v2.8 Base inspector action rect, Hangar wallet and key count")
 	var nav := true
 	for j: int in 4:
 		menu.press(menu.TOP[j].get_center())
@@ -575,10 +577,15 @@ func navigation() -> void:
 	pause.volume_at(1,0.90)
 	pause.press(pause.toggle(0).get_center())
 	menu.arena.back()
-	check(menu.arena.hud.paused and rack.ducked and rack.muted and not menu.arena.sound.muted,"pause duck and toggles")
+	check(menu.arena.hud.paused and rack.ducked and rack.muted and not menu.arena.sound.muted,"pause duck, toggles and Back closing Settings back to the paused fight")
 	menu.arena.back()
+	var resumed_by_back: bool = menu.arena!=null and menu.screen==menu.Screen.PLAY and not menu.arena.hud.paused and not rack.ducked
+	menu.arena.freeze(true)
+	menu.arena.touch(4,menu.arena.hud.exit_box.get_center(),true)
 	await process_frame
-	check(menu.screen==menu.Screen.HOME and rack.muted and not rack.ducked and not menu.sound.muted,"pause back home")
+	await process_frame
+	check(resumed_by_back and menu.screen==menu.Screen.HOME and rack.muted and not rack.ducked and not menu.sound.muted,"v2.9 pause Back resumes; only the explicit В МЕНЮ action leaves for Home")
+	await process_frame
 	menu.press(menu.SETTINGS.get_center())
 	panel.volume_at(0,0.85)
 	menu.back()
@@ -745,25 +752,32 @@ func navigation() -> void:
 	c.factor = credits_factor
 	c._process(0)
 	check(centered_16 and centered_20,"credits text scrolls exactly centred in the dark band at 16:9 and 20:9")
-	check(c.TEXT==["КВАНТОВЫЙ ДИНО-ЗМЕЙ: ОТРЯД АРТЁМА","Руководитель и главный создатель игры — "+preload("res://src/author.gd").NAME,"Отряд героев: Командир Артём · Тёма-Щит · Тихомир · Навигатор Яна","Дино-База: Доктор Екатерина · Профессор Ирина","Главный изобретатель технозмей: Техно-Гений Леонид","Сделано вместе"],"exact credits and final line")
+	var expected_credits: Array[String] = ["КВАНТОВЫЙ ДИНО-ЗМЕЙ: ОТРЯД АРТЁМА","Руководитель и главный создатель игры — "+preload("res://src/author.gd").NAME,"Командир Артём собрал отряд, которому по силам даже техно-динозавры.","Отряд героев: Командир Артём · Тёма-Щит · Тихомир · Навигатор Яна","Дино-База: Доктор Екатерина · Профессор Ирина","Главный изобретатель технозмей: Техно-Гений Леонид","Доктор Екатерина лечит, чинит и терпеливо объясняет, почему опять всё заискрило.","Профессор Ирина печёт хлеб и присматривает за Базой — даже когда там что-то взрывается.","Техно-Гений Леонид изобрёл слишком много змеев. Мы всё равно его благодарим: без него не было бы приключения!","Спасибо маме и папе — за терпение, тёплый чай и веру в нас. И за то, что не спрашивали каждый вечер: «Ну что, уже вышло?»","Спасибо всей семье за идеи, честные отзывы, смешные опечатки и поддержку в три часа ночи.","Каждый уровень начинался с «а что, если...» и заканчивался «ну ещё одну маленькую правку».","Спасибо тебе, игрок! Ты кормишь Дино-Змея, спасаешь динозавров и доказываешь, что доброта сильнее Леонида.","Сделано вместе"]
+	check(c.TEXT==expected_credits and c.TEXT.size()==14,"exact fourteen-block family credits, gratitude to players and final line")
 	var gap_ok := true
-	for j: int in 5:
+	for j: int in c.TEXT.size()-1:
 		var row: Label = c.scroll.get_child(j)
 		gap_ok = gap_ok and row.position.y+row.size.y<c.scroll.get_child(j+1).position.y
 	check(gap_ok,"credits typography no overlap")
 	menu.back()
 	menu.press(menu.FREE.get_center())
+	menu.arena.set_physics_process(false)
 	menu.arena.sim.tick = 1330
+	var exit_coins: int = int(menu.save.data.coins)
+	var exit_cups: int = int(menu.save.data.trophies)
 	menu.arena.back()
-	menu.arena.back()
+	menu.arena.touch(4,menu.arena.hud.exit_box.get_center(),true)
 	await process_frame
-	check(menu.screen==menu.Screen.RESULTS and menu.payout.coins>=18,"arena exit after 20s shows summary")
-	menu.advance()
+	await process_frame
+	check(menu.screen==menu.Screen.HOME and menu.arena==null and int(menu.save.data.coins)==exit_coins and int(menu.save.data.trophies)==exit_cups,"v2.9 DEF-14 В МЕНЮ in a Tournament run always returns straight Home without settling coins or cups, even after tick 1200")
+	menu.press(menu.FREE.get_center())
+	menu.arena.set_physics_process(false)
 	menu.arena.sim.tick = 1560
 	menu.arena.sim.trails[0].hit = true
 	menu.arena._physics_process(Simulation.DT)
 	await process_frame
-	check(menu.screen==menu.Screen.RESULTS and menu.payout.cups<=0,"arena death summary")
+	await process_frame
+	check(menu.screen==menu.Screen.RESULTS and menu.payout.cups<=0 and bool(menu.payout.get("tournament",false)) and not bool(menu.payout.get("arena_won",true)),"arena death summary still settles through the real defeat path with no Champion title and non-positive cups")
 	menu.back()
 	var persisted := SaveManager.new(fixture_dir)
 	persisted.restore()
@@ -962,6 +976,11 @@ func rex() -> void:
 			count = int(Performance.get_monitor(Performance.OBJECT_COUNT))
 		if a.hitstop:
 			frozen += 1
+		# Burn-in only: fill every floating label before the baseline so measured frames are warm.
+		if i<240:
+			a.sim.fx_emit(i%10,Vector2(300.0+(i%16)*40.0,400.0+(i%10)*20.0))
+			if i%5==0:
+				a.sim.fx_emit((i*3)%10,Vector2(600.0+(i%16)*40.0,500.0+(i%10)*20.0))
 		a._physics_process(Simulation.DT)
 		a._process(Simulation.DT)
 		if i>=240:
@@ -1437,14 +1456,16 @@ func rpg_tests() -> void:
 	s.deck.update(s,s.mission,false)
 	check(s.mission.ice.pool.available==24 and s.mission.swarm.pool.available==8 and absf(p.distance_to(s.deck.orbit)-72)<0.01,"orbital shield dual interception")
 	s = Simulation.new(65,0)
-	var unique := true
+	var season_one_ok := true
 	for j: int in 6:
 		s.start_event(ArenaPowers.Event.EGG)
 		s.event_pos = p
 		s.egg_progress = 149
 		s.events()
-		unique = unique and s.deck.salvage==(5+j if j<5 else -1)
-	check(unique and s.deck.collected==992 and s.treasure_ticks>0,"five distinct egg rescues then treasure")
+		# Season 1 (unlocked_stage 0 -> max_egg_season 0): only Triceratops #5 may hatch, once.
+		season_one_ok = season_one_ok and s.deck.salvage==(5 if j==0 else -1)
+	check(season_one_ok and s.deck.collected==(1<<5) and s.treasure_ticks>0 and s.bonus.max_egg_season==0,"v2.9.2 DEF-20 season-gated egg: first Golden Egg in season 1 rescues only Triceratops #5, later eggs salvage treasure")
+	var unique := true
 	for pet: int in [3,9,5,6,8,0,1,2,7,4]:
 		s = Simulation.new(78,0,0,2,kit([],0,1,pet))
 		s.tick = 8400
@@ -1478,7 +1499,7 @@ func live_rpg() -> void:
 		menu.press(menu.claim_box(false,j).get_center())
 		ok = ok and menu.prize and menu.sound.last_cue==ArenaPowers.Sound.EGG
 		menu.back()
-	menu.press(menu.OTHER.get_center())
+	menu.press(menu.REWARD_TABS[1].get_center())
 	for j: int in 4:
 		menu.press(menu.claim_box(true,j).get_center())
 		ok = ok and menu.prize
@@ -1495,12 +1516,12 @@ func live_rpg() -> void:
 	await process_frame
 	menu.press(menu.tab_box(1).get_center())
 	await process_frame
-	menu.press(Vector2(menu.chest_box(1).get_center().x,495))
+	menu.press(menu.chest_button(1).get_center())
 	await process_frame
 	check(menu.reveal==6 and d.gold_chests==2 and d.coins==388 and d.chest_pity==1,"free chest reveal at zero cost")
 	menu.press(menu.OKAY.get_center())
 	menu.press(menu.tab_box(2).get_center())
-	menu.press(menu.training(0).get_center())
+	menu.press(menu.talent_button(0).get_center())
 	await process_frame
 	menu.press(menu.tab_box(3).get_center())
 	menu.press(menu.skin_box(1).get_center())
@@ -1618,7 +1639,7 @@ func field5() -> void:
 	menu.press(menu.MERGE.get_center())
 	check(menu.sound.last_cue==ArenaPowers.Sound.EGG and d.inventory.size()==1,"fusion celebration sound")
 	menu.press(menu.tab_box(3).get_center())
-	check(menu.sound.last_cue==ArenaPowers.Sound.UI and menu.previews.get_child_count()==32,"skin preview sprites and UI cue")
+	check(menu.sound.last_cue==ArenaPowers.Sound.UI and menu.previews.get_child_count()==8,"v2.9 eight full-serpent WebP skin preview sprites and UI cue")
 	menu.back()
 	d.free_chests = 1
 	check(menu.affordable(),"free chest badge")
@@ -1645,21 +1666,32 @@ func creator_tests() -> void:
 	for j: int in 12:
 		locked = locked and not menu.claim_medal(j)
 	check(locked and not menu.medal_alert(),"12 locked medals cannot pay")
-	menu.press(menu.CREATOR.get_center())
+	menu.press(menu.MEDALS_BOX.get_center())
 	await process_frame
-	check(menu.screen==menu.Screen.CREATOR and menu.updater.calls==0,"creator profile without background HTTP")
+	check(menu.screen==menu.Screen.CREATOR and menu.updater.calls==0,"medals profile without background HTTP")
+	menu.back()
+	menu.press(menu.ABOUT_HOME_BOX.get_center())
+	await process_frame
+	var about_open: bool = menu.screen==menu.Screen.ABOUT and not menu.show_wallet()
 	menu.updater.manifest_url = ""
-	menu.press(menu.UPDATE_BOX.get_center())
-	check(menu.status_open and menu.updater.calls==0 and menu.updater.status.contains("офлайн"),"manual update without server stays offline")
+	menu.updater.fallback_manifest_url = ""
+	menu.press(menu.ABOUT_UPDATE.get_center())
+	check(about_open and menu.status_open and menu.updater.calls==0 and menu.updater.status.contains("офлайн"),"manual update without server stays offline on ABOUT")
 	menu.back()
-	menu.press(menu.CREDIT_BOX.get_center())
-	check(menu.screen==menu.Screen.ABOUT and not menu.show_wallet(),"creator ОБ ИГРЕ opens About without wallet")
+	var credits_locked: bool = menu.screen==menu.Screen.ABOUT and not menu.status_open and not menu.final_credits_unlocked()
 	menu.press(menu.ABOUT_CREDITS.get_center())
-	check(menu.credits!=null and menu.credits.TEXT[5]=="Сделано вместе" and menu.music.current==7,"About final credits replay")
-	menu.back()
-	check(menu.screen==menu.Screen.CREATOR,"return from credits to creator")
+	credits_locked = credits_locked and menu.screen==menu.Screen.ABOUT and menu.credits==null
+	check(credits_locked,"ABOUT hides final credits until stage 5-6 has a star and ignores the hidden hit area")
 	d.stats.bosses_defeated = 1
 	d.stage_stars.fill(2)
+	var credits_unlocked: bool = menu.screen==menu.Screen.ABOUT and menu.final_credits_unlocked() and int(d.stage_stars[29])>0
+	menu.press(menu.ABOUT_CREDITS.get_center())
+	check(credits_unlocked and menu.credits!=null and menu.credits.TEXT[13]=="Сделано вместе" and menu.music.current==7,"About final credits replay after 5-6")
+	menu.back()
+	var credits_back_about: bool = menu.screen==menu.Screen.ABOUT
+	menu.back()
+	check(credits_back_about and menu.screen==menu.Screen.HOME,"return from credits to ABOUT, then Back reaches HOME, never MEDALS")
+	menu.press(menu.MEDALS_BOX.get_center())
 	d.stats.head_eats = 10
 	d.stats.eggs_cracked = 5
 	d.stats.crowns = 1
@@ -1703,13 +1735,13 @@ func update_tests() -> void:
 	root.add_child(up)
 	up.manifest_url = "http://example.invalid/version.json"
 	up.check_now()
-	check(up.calls==0 and up.request.timeout==4.0 and up.request.max_redirects==4 and up.status.contains("HTTPS"),"updates manual, HTTPS only, 4s, four redirects allowed")
-	check(up.CODE==20 and up.VERSION=="2.5.0" and ProjectSettings.get_setting("application/config/version")=="2.5.0" and up.store_channel=="github","release metadata 2.4.3 / version_code 19, default github channel")
-	var data := {"version":"2.5.0","version_code":20,"apk_url":"https://example.invalid/demo.apk","sha256":"abc".sha256_text(),"notes":"Offline fixture"}
-	check(not up.inspect(JSON.stringify(data).to_utf8_buffer()) and up.status.contains("последняя"),"same build current")
-	data.version_code = 21
-	data.version = "2.5.1"
-	check(up.inspect(JSON.stringify(data).to_utf8_buffer()) and up.status.contains("2.5.1") and up.verify_buffer("abc".to_utf8_buffer()),"new build and valid SHA-256")
+	check(up.calls==0 and up.request.timeout==12.0 and up.request.max_redirects==4 and up.status.contains("HTTPS") and up.fallback_manifest_url==str(ProjectSettings.get_setting("release/fallback_manifest_url","")),"updates manual, HTTPS only, 12s timeout, four redirects allowed and fallback read from release settings")
+	check(up.CODE==21 and up.VERSION=="2.6.0" and ProjectSettings.get_setting("application/config/version")=="2.6.0" and up.store_channel=="github","release metadata 2.6.0 / version_code 21, default github channel")
+	var data := {"version":"2.6.0","version_code":21,"apk_url":"https://example.invalid/demo.apk","sha256":"abc".sha256_text(),"notes":"Offline fixture"}
+	check(not up.inspect(JSON.stringify(data).to_utf8_buffer()) and up.status.contains("последняя") and not up.update_available and up.available_version=="","same build current and no update badge")
+	data.version_code = 22
+	data.version = "2.6.1"
+	check(up.inspect(JSON.stringify(data).to_utf8_buffer()) and up.status.contains("2.6.1") and up.verify_buffer("abc".to_utf8_buffer()) and up.update_available and up.available_version=="2.6.1","new build marks update available and valid SHA-256")
 	check(not up.open_download() and up.calls==0 and not up.valid_url("https://a.com:65536/app") and not up.valid_url("https://user@a.com/app"),"safe headless browser guard and HTTPS")
 	var temp := fixture_dir.path_join("update.tmp")
 	var ready := fixture_dir.path_join("update.apk")
@@ -1724,8 +1756,9 @@ func update_tests() -> void:
 	data.sha256 = "abc".sha256_text()
 	data.apk_url = "http://example.invalid/demo.apk"
 	check(not up.inspect(JSON.stringify(data).to_utf8_buffer()),"plain HTTP APK blocked")
+	up.fallback_manifest_url = ""
 	up.completed(1,0,PackedStringArray(),PackedByteArray())
-	check(up.calls==0 and up.status==up.OFFLINE,"network failure offline mock, zero requests")
+	check(up.calls==0 and up.status==Loc.t(up.UNREACHABLE) and up.status.contains("Сервер обновлений не отвечает"),"network failure mock gives the friendly offline message with zero requests")
 	up.free()
 
 func performance_modes() -> void:
@@ -2165,7 +2198,7 @@ func phase1_fixes(arena: Node2D) -> void:
 	s.trails[0].count = 6
 	view.paint(s)
 	var wake_ok: bool = view.wake[8].position==s.trails[0].body[0] and view.wake[3].position==s.trails[0].body[2] and view.wake[0].position==s.trails[0].body[5]
-	check(wake_ok and view.gear[0].modulate.a==1 and view.gear[2].modulate.a==1 and view.gear[1].modulate.a==0 and view.gear[3].modulate.a==0,"safe wake index with 6 links and clean head gear")
+	check(wake_ok and view.gear[0].modulate.a==1 and view.gear[2].modulate.a==1 and view.gear[1].modulate.a==1 and view.gear[3].modulate.a==1 and view.gear[1].position==s.trails[0].body[5] and view.gear[3].position==s.trails[0].body[3] and view.gear[3].position!=s.trails[0].body[0],"safe wake index with 6 links and all four native-colour attached modules clear of the face")
 	layer.free()
 
 func migration_tests() -> void:
@@ -2284,16 +2317,16 @@ func phase1_ui() -> void:
 	var mv: MissionView = arena.mission_view
 	arena.sim.kills = 3
 	arena._process(0.01)
-	var live: bool = mv.task_goal_values[0].value==3 and mv.task_hit.size==Vector2(292,190)
+	var live: bool = mv.task_goal_values[0].value==3 and mv.task_hit==Rect2(arena.hud.safe.position+mv.GOALS_PANEL.position,mv.GOALS_PANEL.size) and mv.task_hit.size==Vector2(318,190)
 	arena.touch(2,mv.task_hit.get_center(),true)
 	check(live and arena.task_open and arena.hud.paused and mv.task_card.visible and mv.task_goal_values[0].value==3,"in-battle task panel tap pauses and shows live task card")
 	arena.touch(2,mv.task_button_rect().get_center(),true)
 	check(not arena.task_open and not arena.hud.paused and not mv.task_card.visible,"task card LETIM button resumes battle")
 	menu.home()
-	var cues_ok: bool = SoundRack.CUES.size()==24
+	var cues_ok: bool = SoundRack.CUES.size()==27
 	for stream: AudioStream in SoundRack.CUES:
 		cues_ok = cues_ok and stream!=null and stream.get_length()>0.05
-	check(cues_ok and ArenaPowers.Sound.CUT==12 and ArenaPowers.Sound.RING==13 and ArenaPowers.Sound.GLITCH==14 and ArenaPowers.Sound.OVERDRIVE==15 and ArenaPowers.Sound.LASER==16 and ArenaPowers.Sound.SHATTER==17 and ArenaPowers.Sound.FANFARE==18 and ArenaPowers.Sound.STAR_POP==19 and ArenaPowers.Sound.FIREWORK==20 and ArenaPowers.Sound.LEVEL_UP==21 and ArenaPowers.Sound.CHEST_OPEN==22 and ArenaPowers.Sound.BOSS_WARN==23,"24 SFX loaded and new cues mapped")
+	check(cues_ok and ArenaPowers.Sound.CUT==12 and ArenaPowers.Sound.RING==13 and ArenaPowers.Sound.GLITCH==14 and ArenaPowers.Sound.OVERDRIVE==15 and ArenaPowers.Sound.LASER==16 and ArenaPowers.Sound.SHATTER==17 and ArenaPowers.Sound.FANFARE==18 and ArenaPowers.Sound.STAR_POP==19 and ArenaPowers.Sound.FIREWORK==20 and ArenaPowers.Sound.LEVEL_UP==21 and ArenaPowers.Sound.CHEST_OPEN==22 and ArenaPowers.Sound.BOSS_WARN==23 and ArenaPowers.Sound.ROAR==24 and ArenaPowers.Sound.SPLASH==25 and ArenaPowers.Sound.MUNCH==26,"27 SFX loaded and all cues mapped, including new nature ROAR, SPLASH, MUNCH")
 	check(preload("res://assets/arena/v2_props.svg").get_size()==Vector2(384,96) and svg_check(),"v2 props atlas and SVG bounds")
 	menu.free()
 	for file: String in ["save_v2.json","save_v2.json.bak"]:
@@ -2474,9 +2507,9 @@ func v210_fixes(arena: Node2D) -> void:
 		var btn := Rect2(b.position.x+40,b.position.y+128,300,54)
 		fit = fit and not stars.intersects(title) and not title.intersects(goal) and not goal.intersects(btn) and b.encloses(btn)
 	check(fit and menu.slot(0).size==Vector2(380,190),"v2.1 stage cards separate stars, title, goal and play button")
-	var title_text: String = "Руководитель и создатель игры — "+preload("res://src/author.gd").NAME
-	var text_w: float = ThemeDB.fallback_font.get_string_size(title_text,HORIZONTAL_ALIGNMENT_LEFT,-1,menu.TITLE_PX).x
-	check(menu.TITLE_PX==28 and menu.TITLE_WIDTH==1020 and 208.0+menu.TITLE_WIDTH<=1280.0 and text_w<=menu.TITLE_WIDTH,"creator title uses clean 28px type without wallet clipping")
+	var title_text: String = "МЕДАЛИ И СТАТИСТИКА ОТРЯДА"
+	var text_w: float = ThemeDB.fallback_font.get_string_size(title_text,HORIZONTAL_ALIGNMENT_LEFT,-1,38).x
+	check(text_w<=752.0 and 156.0+752.0<930.0 and menu.MEDAL_CARD==Vector2(286,132),"Medals header uses bold 38 px type in its own column left of the summary panel")
 	arena.sim.overdrive = 2
 	arena.sim.overdrive_ticks = 120
 	arena.hud.refresh(arena.sim)
@@ -2551,11 +2584,11 @@ func v210_base() -> void:
 	menu.press(menu.FREE.get_center())
 	check(menu.screen==menu.Screen.PLAY and menu.arena!=null and not menu.base_hub.visible and menu.base_hub.art==null,"portal free arena starts battle and unloads base art")
 	menu.home()
-	menu.press(menu.CREATOR.get_center())
-	check(menu.screen==menu.Screen.CREATOR,"project leader plate opens the creator profile")
+	menu.press(menu.MEDALS_BOX.get_center())
+	check(menu.screen==menu.Screen.CREATOR,"independent MEDALS Home button opens the squad awards screen")
 	menu.back()
 	menu.press(menu.REWARDS.get_center())
-	check(menu.screen==menu.Screen.TROPHIES,"rewards footer opens trophies")
+	check(menu.screen==menu.Screen.STARS,"smart rewards footer opens Star Chests when only star prizes are ready")
 	menu.back()
 	menu.press(menu.HELP.get_center())
 	check(menu.screen==menu.Screen.HELP,"how-to-play footer opens")
@@ -2564,10 +2597,10 @@ func v210_base() -> void:
 	check(menu.screen==menu.Screen.SETTINGS and menu.settings.visible,"settings footer opens settings")
 	menu.back()
 	menu.home()
-	var footer_ok: bool = menu.CREATOR.position.y==611 and menu.CREATOR.size.y==73
+	var footer_ok: bool = menu.MEDALS_BOX.position.y==611 and menu.MEDALS_BOX.size.y==73 and menu.ABOUT_HOME_BOX.position.y==611 and menu.ABOUT_HOME_BOX.size.y==73 and not menu.MEDALS_BOX.intersects(menu.ABOUT_HOME_BOX)
 	for rect: Rect2 in [menu.REWARDS,menu.HELP,menu.SETTINGS,menu.EXIT]:
-		footer_ok = footer_ok and rect.position.y==611 and rect.size.y==73 and not rect.intersects(menu.CREATOR)
-	check(footer_ok,"footer row aligned at y=611 h=73: creator, rewards, help, settings, exit")
+		footer_ok = footer_ok and rect.position.y==611 and rect.size.y==73 and not rect.intersects(menu.MEDALS_BOX) and not rect.intersects(menu.ABOUT_HOME_BOX)
+	check(footer_ok,"footer row aligned at y=611 h=73: separate MEDALS and ABOUT buttons, rewards, help, settings, exit")
 	var before: int = menu.base_hub.speech_index
 	menu.press(menu.base_hub.TABLE.get_center())
 	check(before==-1 and menu.base_hub.speech_index==0 and menu.base_hub.speech_left==BaseHub.SPEECH_TIME and menu.sound.last_cue==ArenaPowers.Sound.UI,"tapping the table triggers a live team phrase")
@@ -2698,7 +2731,7 @@ func v210_cinema() -> void:
 	var faces_safe: bool = menu.FINAL_BAND.position.y>=520.0 and menu.DEFEAT.contains("малину") and menu.DEFEAT.contains("пироги")
 	menu.press(menu.NEXT.get_center())
 	await process_frame
-	check(faces_safe and menu.credits!=null and menu.credits.TEXT[5]=="Сделано вместе","final button opens credits with the exact closing line")
+	check(faces_safe and menu.credits!=null and menu.credits.TEXT[13]=="Сделано вместе","final button opens credits with the exact closing line")
 	menu.back()
 	menu.sector = 0
 	menu.stage = 0
@@ -2948,13 +2981,13 @@ func v220_assets() -> void:
 		if file.ends_with(".svg"):
 			atlas_count += 1
 	check(svg_check() and atlas_count>=40 and "obstacles.svg" in svg_names and "enemies_v2.svg" in svg_names,"all 40 arena SVG atlases pass coordinate and rotation bounds")
-	var sfx_names := ["gem","coin","module","dash","mega","shield","boom","egg","ui","siren","boss_hit","victory","cut","ring","glitch","overdrive","laser","shatter","fanfare","star_pop","firework","level_up","chest_open","boss_warn"]
+	var sfx_names := ["gem","coin","module","dash","mega","shield","boom","egg","ui","siren","boss_hit","victory","cut","ring","glitch","overdrive","laser","shatter","fanfare","star_pop","firework","level_up","chest_open","boss_warn","roar","splash","munch"]
 	var sfx_ok := true
 	for name: String in sfx_names:
 		var stream := load("res://assets/audio/sfx/"+name+".wav") as AudioStreamWAV
 		sfx_ok = sfx_ok and stream!=null and stream.get_length()>0.05
-	check(sfx_ok and sfx_names.size()==24 and SoundRack.CUES.size()==24,"all 24 WAV SFX load with positive length")
-	check(ArenaPowers.Sound.LASER==16 and ArenaPowers.Sound.SHATTER==17 and ArenaPowers.Sound.FANFARE==18 and ArenaPowers.Sound.BOSS_WARN==23 and SoundRack.CUES[ArenaPowers.Sound.FANFARE].resource_path.ends_with("fanfare.wav") and SoundRack.CUES[ArenaPowers.Sound.BOSS_WARN].resource_path.ends_with("boss_warn.wav"),"LASER, SHATTER and the six new cues are wired into ArenaPowers.Sound and SoundRack.CUES")
+	check(sfx_ok and sfx_names.size()==27 and SoundRack.CUES.size()==27,"all 27 WAV SFX load with positive length")
+	check(ArenaPowers.Sound.LASER==16 and ArenaPowers.Sound.SHATTER==17 and ArenaPowers.Sound.FANFARE==18 and ArenaPowers.Sound.BOSS_WARN==23 and ArenaPowers.Sound.ROAR==24 and ArenaPowers.Sound.SPLASH==25 and ArenaPowers.Sound.MUNCH==26 and SoundRack.CUES[ArenaPowers.Sound.FANFARE].resource_path.ends_with("fanfare.wav") and SoundRack.CUES[ArenaPowers.Sound.BOSS_WARN].resource_path.ends_with("boss_warn.wav") and SoundRack.CUES[ArenaPowers.Sound.ROAR].resource_path.ends_with("roar.wav") and SoundRack.CUES[ArenaPowers.Sound.SPLASH].resource_path.ends_with("splash.wav") and SoundRack.CUES[ArenaPowers.Sound.MUNCH].resource_path.ends_with("munch.wav"),"LASER, SHATTER, ROAR, SPLASH and MUNCH are wired into ArenaPowers.Sound and SoundRack.CUES")
 	var rack := SoundRack.new()
 	root.add_child(rack)
 	rack.cue(ArenaPowers.Sound.LASER)
@@ -2962,9 +2995,9 @@ func v220_assets() -> void:
 	check(rack.last_cue==ArenaPowers.Sound.SHATTER and rack.played==2,"new SFX cue ids play through SoundRack")
 	rack.free()
 	var pack_src := FileAccess.get_file_as_string("res://tools/package_android.py")
-	check(pack_src.contains("!=24") and pack_src.contains("24 WAV"),"android packaging expects 24 WAV SFX")
+	check(pack_src.contains("!=27") and pack_src.contains("27 WAV"),"android packaging expects 27 WAV SFX")
 	var gen_src := FileAccess.get_file_as_string("res://tools/generate_sfx.py")
-	check(gen_src.contains('"laser"') and gen_src.contains('"shatter"'),"SFX generator defines laser and shatter")
+	check(gen_src.contains('"laser"') and gen_src.contains('"shatter"') and gen_src.contains('"roar"') and gen_src.contains('"splash"') and gen_src.contains('"munch"'),"SFX generator defines laser, shatter and the three nature sounds roar, splash, munch")
 
 func v220_base() -> void:
 	var folder := fixture_dir.path_join("v220base")
@@ -3006,33 +3039,12 @@ func v220_base() -> void:
 	check(chips_ok,"all 15 task chips stay inside the screen, contain their task point and clear CAMPAIGN, FREE, HANGAR, BASE, TOP and the footer row")
 	check(bubble_ok,"speech plate never overlaps any active task chip, CAMPAIGN, FREE, OVEN, TABLE, TOP or footer and moves up for task 8")
 	var hub_src := FileAccess.get_file_as_string("res://src/base_hub.gd")
-	check(not hub_src.contains("draw_texture_rect_region(DECOR") and not hub_src.contains("draw_center(RING,spot") and not hub_src.contains("draw_center(GEM,FIRE") and hub_src.contains("OVEN_FIRE") and hub_src.contains("smoke_boost") and hub_src.contains("trophy_light") and hub_src.contains("LAB_FLASKS") and hub_src.contains("GARLAND") and hub_src.contains("DINO_TINTS") and hub_src.contains("Vector2(1.0,0.34)"),"base hub has no flat decor overlay or lab reticles and draws oven, lab, garland, shadows and trophy atmosphere")
+	check(not hub_src.contains("draw_texture_rect_region(DECOR") and not hub_src.contains("draw_center(RING,spot") and not hub_src.contains("draw_center(GEM,FIRE") and hub_src.contains("OVEN_FIRE") and hub_src.contains("smoke_boost") and hub_src.contains("trophy_light") and hub_src.contains("LAB_FLASKS") and hub_src.contains("GARLAND") and not hub_src.contains("assets/arena/dinos.svg") and not hub_src.contains("DINO_ATLAS") and not hub_src.contains("DINO_TINTS") and not hub_src.contains("mirrored_tex") and not hub_src.contains("use_mirror") and not hub_src.contains("dino_" + "life.gdshader") and not hub_src.contains("Shader" + "Material") and hub_src.contains("_advance_hub_swaps") and hub_src.contains("var dino_sprites: Array[Sprite2D]") and hub_src.contains("Vector2(1.0,0.34)") and hub_src.contains("_draw_park_dinos()"),"v2.8/v2.9.5 base hub keeps oven, lab, garland, soft oval shadows and trophy atmosphere, no vector dinosaur atlas, and renders owner RGBA sprites through material-free single persistent Sprite2D slots with plain pre-mirrored ImageTextures and pure opaque squash-swaps")
 	d.base_tasks_mask = 0
-	var dino_ok: bool = hub.DINO_HOMES.size()==10 and hub.DINO_SCALES.size()==10 and hub.DINO_TINTS.size()==10 and hub.DINO_FLIP.size()==10
-	var uniq := {}
-	var tints := {}
-	var flips := 0
-	var min_x := 9999.0
-	var max_x := -9999.0
-	var min_y := 9999.0
-	var max_y := -9999.0
+	var dino_ok: bool = hub.DINO_ART.size()==10
 	for i: int in 10:
-		var home: Vector2 = hub.DINO_HOMES[i]
-		var size_scale: float = hub.DINO_SCALES[i]
-		uniq[home] = true
-		tints[hub.DINO_TINTS[i].to_html()] = true
-		if hub.DINO_FLIP[i]:
-			flips += 1
-		min_x = minf(min_x,home.x)
-		max_x = maxf(max_x,home.x)
-		min_y = minf(min_y,home.y)
-		max_y = maxf(max_y,home.y)
-		dino_ok = dino_ok and home.x>=20.0 and home.x<=420.0 and home.y>=150.0 and home.y<=310.0 and size_scale>=0.32 and size_scale<=0.40
-		var body := Rect2(home-Vector2(20,20),Vector2(40,40))
-		dino_ok = dino_ok and body.end.y<330.0 and body.position.x>=0.0
-		for t: int in 4:
-			dino_ok = dino_ok and not body.intersects(menu.TOP[t])
-	check(dino_ok and uniq.size()==10 and tints.size()==10 and flips>=2 and flips<=8 and max_x-min_x>=300.0 and max_y-min_y>=70.0 and not hub.DINO_HOMES.has(Vector2(78,170)),"ten rescued dinosaurs have ten natural tints, 0.32..0.40 scale and ten equally spread homes across terraces, bridge and path")
+		dino_ok = dino_ok and hub.DINO_ART[i].resource_path.ends_with("/assets/ui/dino/"+["dino_00_raptor","dino_01_spino","dino_02_mosa","dino_03_ptera","dino_04_trex","dino_05_trice","dino_06_ankylo","dino_07_stego","dino_08_brachio","dino_09_diplo"][i]+".webp")
+	check(dino_ok,"v2.8 Home park loads ten distinct owner WebP dinosaur portraits once with BaseHub")
 	check(hub.speech_left==0.0 and hub.exchange_left==0.0 and hub.speech_index==-1,"home stays free of permanent speech bubbles")
 	var wrapped_ok := true
 	for lines: PackedStringArray in hub.phrase_lines:
@@ -3836,11 +3848,14 @@ func v231_checks() -> void:
 	var banner_ok: bool = mv.start_banner.text == "СЕЗОН 1 · Квантовые Джунгли — 1-1" and mv.start_banner.visible and is_equal_approx(mv.start_banner.modulate.a,1.0) and is_equal_approx(mv.start_banner.position.y,34.0)
 	banner_ok = banner_ok and mv.panel.position.y+mv.start_banner.position.y+30.0 <= arena.hud.safe.position.y+84.0 and arena.hud.tutorial_box.position.y == arena.hud.safe.position.y+84.0
 	var biome_ok: bool = MissionView.BIOME_SHORT == ["ДЖУНГЛИ","КАНЬОН","ЛЁД","БУРИ","ЦИТАДЕЛЬ"] and mv.biome_label.text == "ДЖУНГЛИ"
-	var widest_biome: float = 0.0
-	for short_name: String in MissionView.BIOME_SHORT:
-		widest_biome = maxf(widest_biome,ThemeDB.fallback_font.get_string_size(short_name,0,-1,12).x)
-	biome_ok = biome_ok and mv.biome_label.position.x > 125.0+18.5 and mv.biome_label.position.x+widest_biome <= 236.0 and mv.biome_label.position.y+18.0 <= 150.0
-	check(banner_ok and biome_ok,"v2.3.1 mission banner names season, biome and stage above the tutorial, and the biome tag clears hearts and help")
+	# v2.9 DEF-13: compact hearts and a two-line mission tag live in the top band.
+	var last_heart: int = mv.lives.size()-1
+	var last_heart_right: float = mv.lives[last_heart].position.x+mv.HEART_SIZE*0.5
+	biome_ok = biome_ok and mv.lives.size() in [4,5] and mv.HEART_SIZE==32.0 and mv.lives[last_heart].position==Vector2(36.0+34.0*last_heart,136.0) and last_heart_right<=188.0
+	var stage_text_w: float = ThemeDB.fallback_font.get_string_size(mv.stage_label.text,HORIZONTAL_ALIGNMENT_LEFT,-1,21).x
+	var biome_text_w: float = ThemeDB.fallback_font.get_string_size(mv.biome_label.text,HORIZONTAL_ALIGNMENT_LEFT,-1,11).x
+	biome_ok = biome_ok and mv.stage_label.position==Vector2(196,108) and mv.biome_label.position==Vector2(196,139) and mv.stage_label.position.x>last_heart_right and mv.biome_label.position.x>last_heart_right and 196.0+stage_text_w<=mv.HELP_BOX.position.x-8.0 and 196.0+biome_text_w<=mv.HELP_BOX.position.x-8.0 and mv.biome_label.position.y>=mv.stage_label.position.y+30.0
+	check(banner_ok and biome_ok,"v2.9 DEF-13 mission banner unchanged; compact 32 px hearts (4 or 5) end by x=188 and the stacked stage id/biome text boxes start at x=196 with a clear gap before the '?' badge")
 
 	arena.sim.tick = 149
 	arena._process(0.01)
@@ -3874,7 +3889,9 @@ func v231_checks() -> void:
 	ui.payout = {}
 	var base_target: bool = ui.victory_return_target() == ui.Screen.HOME and ui.base_hub.next_task() >= 0
 	ui.press(ui.SHOP.get_center())
-	check(base_target and ui.screen == ui.Screen.HOME,"v2.3.1 victory shows НА БАЗУ! with an open repair task and the button returns to Home")
+	check(base_target and ui.screen == ui.Screen.HOME and ui.base_task==ui.base_hub.next_task(),"v2.9 when only a Base task is ready, victory shows ДЕЛО НА БАЗЕ! and the button returns Home with that task modal already open")
+	# The task modal is open now; return to a clean Home before reusing the same Victory fixture.
+	ui.home()
 
 	ui.save.data = ui.save.blank()
 	ui.save.data.prologue_seen = true
@@ -3891,27 +3908,27 @@ func v231_checks() -> void:
 	ui.stage = 5
 	ui.screen = ui.Screen.VICTORY
 	ui.payout = {}
-	check(ui.victory_return_target() == -1 and menu_src.contains('button(SHOP,"НА БАЗУ!" if target==Screen.HOME else "В АНГАР!",GOLD,true,30)'),"v2.3.1 victory return button is limited to stage<5 and keeps NEXT available")
+	check(ui.victory_return_target() == -1 and menu_src.contains('button(SHOP,"ДЕЛО НА БАЗЕ!" if target==Screen.HOME else "В АНГАР!",GOLD,true,30)'),"v2.9 victory return button says ДЕЛО НА БАЗЕ! for a Base task and stays limited to stage<5, keeping NEXT available")
 
 	ui.show_screen(ui.Screen.CREATOR)
-	var rects: Array[Rect2] = [ui.CREATOR_BACK,ui.CREDIT_BOX,ui.DONATE_BOX,ui.UPDATE_BOX]
-	var row_ok: bool = ui.CREATOR_BACK == Rect2(48,584,198,66) and ui.CREDIT_BOX == Rect2(260,584,186,66) and ui.DONATE_BOX == Rect2(460,584,386,66) and ui.UPDATE_BOX == Rect2(860,584,372,66) and ui.back_box() == ui.CREATOR_BACK
+	var rects: Array[Rect2] = [ui.CREATOR_BACK]
+	var row_ok: bool = ui.CREATOR_BACK == Rect2(48,632,276,58) and ui.back_box() == ui.CREATOR_BACK
 	for i: int in rects.size():
-		row_ok = row_ok and rects[i].position.y == 584.0 and rects[i].size.y == 66.0 and rects[i].end.x <= 1280.0
-		for j: int in range(i+1,rects.size()):
-			row_ok = row_ok and not rects[i].intersects(rects[j])
-	check(row_ok,"v2.3.1 creator footer fits four non-overlapping buttons in one row and uses CREATOR_BACK")
-
+		row_ok = row_ok and rects[i].end.x <= 1280.0
+	check(row_ok,"v2.3.1 medals screen keeps only its compact CREATOR_BACK footer button")
+	ui.show_screen(ui.Screen.HOME)
 	ui.donate_url = ""
 	ui.donate_open = false
-	ui.press(ui.DONATE_BOX.get_center())
-	var modal_ok: bool = ui.donate_open
+	ui.press(ui.ABOUT_HOME_BOX.get_center())
+	ui.press(ui.ABOUT_DONATE.get_center())
+	var modal_ok: bool = ui.donate_open and ui.screen==ui.Screen.ABOUT
 	ui.screen = ui.Screen.MAP
 	var wallet_hidden: bool = not ui.show_wallet()
-	ui.screen = ui.Screen.CREATOR
+	ui.screen = ui.Screen.ABOUT
 	ui.back()
-	modal_ok = modal_ok and wallet_hidden and not ui.donate_open and ui.screen == ui.Screen.CREATOR
-	check(modal_ok,"v2.3.1 donate modal opens from the footer, hides the wallet while open and closes with back")
+	modal_ok = modal_ok and wallet_hidden and not ui.donate_open and ui.screen == ui.Screen.ABOUT
+	ui.back()
+	check(modal_ok,"v2.3.1 donate modal opens only from ABOUT, hides the wallet while open and closes with back")
 
 	ui.donate_url = "http://example.com/support"
 	var https_blocked: bool = not ui.updater.valid_url(ui.donate_url) and not ui.open_donate()
@@ -3989,11 +4006,11 @@ func v240_checks() -> void:
 	var unloaded: bool = pm.screen==pm.Screen.HOME and pm.scene_art==null and pm.scene_path==""
 	check(seq_ok and seen.size()==6 and alarm_ok and scene_loaded and unloaded,"v2.4.0 prologue maps six unique scenes, alarms only frame 5 and releases scene art on exit")
 
-	pm.press(pm.CREATOR.get_center())
-	pm.press(pm.CREDIT_BOX.get_center())
+	pm.show_screen(pm.Screen.HOME)
+	pm.press(pm.ABOUT_HOME_BOX.get_center())
 	var about_src := FileAccess.get_file_as_string("res://src/creator_screen.gd")
 	var about_ok: bool = pm.screen==pm.Screen.ABOUT and not pm.show_wallet() and pm.LOGO.get_size().y>=160.0 and pm.CREDITS_ART!=null
-	about_ok = about_ok and about_src.contains("CREDIT_BOX,\"ОБ ИГРЕ\"") and about_src.contains("КВАНТОВЫЙ ДИНО-ЗМЕЙ: ОТРЯД АРТЁМА")
+	about_ok = about_ok and about_src.contains("button(ABOUT_HOME_BOX,\"ОБ ИГРЕ\",GOLD,false,24)") and about_src.contains("КВАНТОВЫЙ ДИНО-ЗМЕЙ: ОТРЯД АРТЁМА")
 	about_ok = about_ok and about_src.contains("Версия %s · бесплатная семейная игра без рекламы") and about_src.contains("mamazanuda.ru") and about_src.contains("Полезный семейный проект мамы")
 	about_ok = about_ok and about_src.contains("ОТКРЫТЬ САЙТ ›") and about_src.contains("АЛЬБОМ ЯНЫ (%d/10)") and about_src.contains("ФИНАЛЬНЫЕ ТИТРЫ") and about_src.contains("Сделано вместе") and about_src.contains("АРТЁМУ НА МОРОЖЕНОЕ")
 	about_ok = about_ok and pm.BRAND_CARD==Rect2(160,270,420,316) and pm.SITE_BOX==Rect2(194,510,352,48) and pm.ABOUT_LEFT.encloses(pm.BRAND_CARD) and is_equal_approx(pm.BRAND_CARD.get_center().x,pm.ABOUT_LEFT.get_center().x) and is_equal_approx(pm.SITE_BOX.get_center().x,pm.BRAND_CARD.get_center().x) and pm.BRAND_CARD.get_center().x==370.0
@@ -4013,10 +4030,14 @@ func v240_checks() -> void:
 	var about_return: bool = pm.screen==pm.Screen.ABOUT and pm.album.scene_tex==null
 	check(about_ok and site_ok and modal_ok and about_album and about_return,"v2.4.0 ABOUT has logo, https-only site guard, donate modal, album/final credits and no wallet")
 
+	var early_credits_blocked: bool = not pm.final_credits_unlocked() and int(pm.save.data.stage_stars[29])==0
 	pm.press(pm.ABOUT_CREDITS.get_center())
-	var credits_ok: bool = pm.credits!=null and pm.credits.TEXT[5]=="Сделано вместе"
+	early_credits_blocked = early_credits_blocked and pm.screen==pm.Screen.ABOUT and pm.credits==null
+	pm.save.data.stage_stars[29] = 1
+	pm.press(pm.ABOUT_CREDITS.get_center())
+	var credits_ok: bool = early_credits_blocked and pm.credits!=null and pm.credits.TEXT[13]=="Сделано вместе"
 	pm.back()
-	check(credits_ok and pm.screen==pm.Screen.CREATOR,"v2.4.0 ABOUT final credits launch the scroll and return to creator")
+	check(credits_ok and pm.screen==pm.Screen.ABOUT,"v2.7.0 ABOUT final credits are gated by stage_stars[29] and return to ABOUT after unlocking")
 
 	var unlock_blank: Dictionary = pm.save.blank()
 	var unlock_early: bool = pm.ALBUM_SCRIPT.unlocked_count(unlock_blank)==0
@@ -4050,8 +4071,8 @@ func v240_checks() -> void:
 
 	pm.save.data = pm.save.blank()
 	pm.save.data.prologue_seen = true
-	pm.show_screen(pm.Screen.CREATOR)
-	pm.press(pm.ALBUM_BOX.get_center())
+	pm.show_screen(pm.Screen.ABOUT)
+	pm.press(pm.ABOUT_ALBUM.get_center())
 	var album = pm.album
 	var album_grid: bool = pm.screen==pm.Screen.ALBUM and album.TITLES.size()==10 and album.CAPTIONS.size()==10 and album.SCENES.size()==10 and album.album_view==-1 and album.scene_tex==null and not pm.show_wallet()
 	pm.press(album.card_box(0).get_center())
@@ -4080,7 +4101,7 @@ func v240_checks() -> void:
 	pm.press(album.CLOSE_BOX.get_center())
 	pm.press(album.BACK_BOX.get_center())
 	await process_frame
-	var exit_ok: bool = pm.screen==pm.Screen.CREATOR and album.scene_tex==null and pm.album.album_view==-1
+	var exit_ok: bool = pm.screen==pm.Screen.ABOUT and album.scene_tex==null and pm.album.album_view==-1
 	check(album_grid and view_ok and hide_ok and closed_ok and wrap_ok and all_open and exit_ok,"v2.4.0 Album shows ten cards, opens one texture at a time, arrows skip locked, tap hides UI and exit unloads the texture")
 
 	var df := fixture_dir.path_join("v240albumdrift")
@@ -4100,7 +4121,8 @@ func v240_checks() -> void:
 		dm._process(1.0/60.0)
 	var album_drift: int = OS.get_static_memory_usage()-album_mem
 	var album_obj_delta: int = int(Performance.get_monitor(Performance.OBJECT_COUNT))-album_objects
-	check(album_drift==0 and album_obj_delta==0 and OS.get_static_memory_usage()<130*1024*1024,"v2.4.0 Album keeps zero bytes/objects and stays below 130 MB static memory")
+	print("V291 ALBUM DIAG drift=",album_drift," objects=",album_obj_delta," static=",OS.get_static_memory_usage())
+	check(album_drift==0 and album_obj_delta==0 and OS.get_static_memory_usage()<140*1024*1024,"v2.4.0 Album keeps zero bytes/objects and stays below 140 MB static memory (headroom for v2.9.2 interactive Park resources)")
 	dm.free()
 	clear_dir(df)
 
@@ -4253,10 +4275,10 @@ func v240_checks() -> void:
 
 	var pack_src := FileAccess.get_file_as_string("res://tools/package_android.py")
 	var flow_src := FileAccess.get_file_as_string("res://.github/workflows/build-android.yml")
-	var pack_ok: bool = pack_src.contains("DinoQuantum-v2.5.0-github.apk") and pack_src.contains("DinoQuantum-v2.5.0-rustore.apk") and pack_src.contains("DinoQuantum-v2.5.0.apk") and pack_src.contains("VERSION = \"2.5.0\"") and pack_src.contains("CODE = 20") and pack_src.contains("f\"versionCode='{CODE}'\"") and pack_src.contains("f\"versionName='{VERSION}'\"")
-	pack_ok = pack_ok and pack_src.contains("scene_09_prologue_irina") and pack_src.contains("scene_10_prologue_alarm") and pack_src.contains("mamazanuda_logo") and pack_src.contains("webp_present != 20") and pack_src.contains("ogg_present != 15") and pack_src.contains("jingle_victory") and pack_src.contains("jingle_fail") and pack_src.contains("!=24") and pack_src.contains("150_000_000") and pack_src.contains("store_channel") and pack_src.contains("manifest_url") and pack_src.contains("donate_url") and pack_src.contains("https://mamazanuda.ru/dino-snake/")
-	pack_ok = pack_ok and flow_src.contains("v2.5.0") and flow_src.contains("DinoQuantum-v2.5.0")
-	check(pack_ok,"v2.4.3 packaging checks 20 WebP, 15 OGG, 24 WAV, signed version 19, three profile names, live donate URL and safe endpoints")
+	var pack_ok: bool = pack_src.contains("DinoQuantum-v2.6.0-github.apk") and pack_src.contains("DinoQuantum-v2.6.0-rustore.apk") and pack_src.contains("DinoQuantum-v2.6.0.apk") and pack_src.contains("VERSION = \"2.6.0\"") and pack_src.contains("CODE = 21") and pack_src.contains("f\"versionCode='{CODE}'\"") and pack_src.contains("f\"versionName='{VERSION}'\"")
+	pack_ok = pack_ok and pack_src.contains("hangar_dino") and pack_src.contains("scene_09_prologue_irina") and pack_src.contains("scene_10_prologue_alarm") and pack_src.contains("scene_11_dino_park") and pack_src.contains("mamazanuda_logo") and pack_src.contains("webp_present != 98") and pack_src.contains("len(pictures) + len(scenes) + len(brand) != 98") and pack_src.contains("chest_common chest_gold talent_0_length") and pack_src.contains("gear_11_metatron") and pack_src.contains("dino_00_raptor dino_01_spino dino_02_mosa dino_03_ptera dino_04_trex") and pack_src.contains("dino_05_trice dino_06_ankylo dino_07_stego dino_08_brachio dino_09_diplo") and pack_src.contains("dino_00_raptor_action dino_01_spino_action dino_02_mosa_action dino_03_ptera_action dino_04_trex_action") and pack_src.contains("dino_05_trice_action dino_06_ankylo_action dino_07_stego_action dino_08_brachio_action dino_09_diplo_action") and pack_src.contains("boss_0_raptor boss_1_spino boss_2_mosa boss_3_ptera boss_4_rex arena_crown") and pack_src.contains("98 WebP") and pack_src.contains("Иллюстрированная Дино-База с 10 динозаврами") and pack_src.contains("5 боссов Кампании") and pack_src.contains("Квантовый Турнир") and pack_src.contains("RPG-Ангар") and pack_src.contains("интерактивный Парк Динозавров") and pack_src.contains("канале RuStore") and pack_src.contains("ogg_present != 15") and pack_src.contains("jingle_victory") and pack_src.contains("jingle_fail") and pack_src.contains("!=27") and pack_src.contains("27 WAV") and pack_src.contains("150_000_000") and pack_src.contains("store_channel") and pack_src.contains("manifest_url") and pack_src.contains("donate_url") and pack_src.contains("https://mamazanuda.ru/dino-snake/")
+	pack_ok = pack_ok and flow_src.contains("v2.6.0") and flow_src.contains("DinoQuantum-v2.6.0")
+	check(pack_ok,"v2.9.7 A2 packaging checks 98 WebP including 76 owner illustrations (20 UI icons + ten idle + ten action dinosaurs + five bosses/crown + 30 delivered Variant-2 animation frames) and interactive scene_11_dino_park, 15 OGG, 27 WAV, signed version 21, three profile names, live donate URL, updated release notes mentioning the interactive Dinosaur Park and safe endpoints")
 	pm.free()
 	clear_dir(folder)
 
@@ -4534,16 +4556,18 @@ func v243_checks() -> void:
 	var original_channel: String = str(ProjectSettings.get_setting("release/store_channel",""))
 	var up_default := preload("res://src/update_manager.gd").new()
 	root.add_child(up_default)
-	var redirect_ok: bool = up_default.request.max_redirects==4 and up_default.request.timeout==4.0
+	var redirect_ok: bool = up_default.request.max_redirects==4 and up_default.request.timeout==12.0
 	redirect_ok = redirect_ok and up_default.valid_url("https://github.com/lbb4000-dotcom/dino-quantum-snake/releases/latest/download/version.json")
 	redirect_ok = redirect_ok and not up_default.valid_url("http://github.com/lbb4000-dotcom/dino-quantum-snake/releases/latest/download/version.json")
 	redirect_ok = redirect_ok and not up_default.valid_url("https://user:pass@github.com/lbb4000-dotcom/dino-quantum-snake/releases/latest/download/version.json")
 	redirect_ok = redirect_ok and not up_default.valid_url("https://github.com/lbb4000-dotcom/dino-quantum-snake/releases/latest/download/version.json#fragment")
 	redirect_ok = redirect_ok and not up_default.valid_url("https://github.com/lbb4000-dotcom/dino quantum snake")
-	check(redirect_ok and up_default.CODE==20 and up_default.VERSION=="2.5.0","v2.4.3 updater allows up to four redirects, keeps strict HTTPS validation, 4s timeout and reports 2.4.3 / 19")
+	check(redirect_ok and up_default.CODE==21 and up_default.VERSION=="2.6.0","v2.6.0 updater allows up to four redirects, keeps strict HTTPS validation, 12s timeout and reports 2.6.0 / 21")
 
 	ProjectSettings.set_setting("release/store_channel","rustore")
 	var up_rustore := preload("res://src/update_manager.gd").new()
+	# _ready attaches its owned HTTPRequest, so freeing the node also releases the request and its internal client/timer.
+	root.add_child(up_rustore)
 	var rustore_read: bool = up_rustore.store_channel=="rustore"
 	up_rustore.free()
 	ProjectSettings.set_setting("release/store_channel",original_channel)
@@ -4554,10 +4578,10 @@ func v243_checks() -> void:
 	var pack_src := FileAccess.get_file_as_string("res://tools/package_android.py")
 	var flow_src := FileAccess.get_file_as_string("res://.github/workflows/build-android.yml")
 	var build_src := FileAccess.get_file_as_string("res://tools/build.ps1")
-	var version_ok: bool = str(ProjectSettings.get_setting("application/config/version"))=="2.5.0" and ProjectSettings.get_setting("release/store_channel")=="github"
-	version_ok = version_ok and preset_src.contains("version/code=20") and preset_src.contains("version/name=\"2.5.0\"")
-	version_ok = version_ok and pack_src.contains("VERSION = \"2.5.0\"") and pack_src.contains("CODE = 20")
-	check(version_ok,"v2.4.3 release is version 2.4.3 / versionCode 19 in project settings, export preset and packager")
+	var version_ok: bool = str(ProjectSettings.get_setting("application/config/version"))=="2.6.0" and ProjectSettings.get_setting("release/store_channel")=="github"
+	version_ok = version_ok and preset_src.contains("version/code=21") and preset_src.contains("version/name=\"2.6.0\"")
+	version_ok = version_ok and pack_src.contains("VERSION = \"2.6.0\"") and pack_src.contains("CODE = 21")
+	check(version_ok,"v2.6.0 release is version 2.6.0 / versionCode 21 in project settings, export preset and packager")
 
 	# --- new launcher artwork: bright full-bleed legacy icon, emerald-teal solid background and opaque seamless foreground ---
 	var main_img := Image.new()
@@ -4631,7 +4655,7 @@ func v243_checks() -> void:
 	prep_ok = prep_ok and prep_src.contains("launcher_icons(root, out, testing)") and prep_src.contains("boot.resize((384,384)") and emblem_kept
 	check(prep_ok,"v2.4.3 prepare_assets builds launcher icons from app_icon with a synthetic --test-root stub and keeps the inner emblem and boot splash byte-identical")
 
-	# --- creator profile: RuStore hides self-update, GitHub keeps it, neutral support wording and legal footer in ABOUT ---
+	# --- creator profile: both channels expose the active manual update button, neutral support wording and legal footer in ABOUT ---
 	var ui_src := FileAccess.get_file_as_string("res://src/creator_screen.gd")
 	var folder := fixture_dir.path_join("v243ui")
 	clear_dir(folder)
@@ -4640,65 +4664,75 @@ func v243_checks() -> void:
 	menu.save = SaveManager.new(folder)
 	root.add_child(menu)
 	await process_frame
-	menu.show_screen(menu.Screen.CREATOR)
+	menu.show_screen(menu.Screen.ABOUT)
 	await process_frame
 	var donor_ok: bool = menu.DONATE_OPENED=="Открыта страница поддержки проекта в браузере." and not menu.DONATE_OPENED.to_lower().contains("оплат") and not ui_src.contains("защищённая страница оплаты")
 	check(donor_ok,"v2.4.3 DONATE_OPENED uses the neutral support-page wording without payment claims")
 
 	menu.updater.store_channel="rustore"
-	menu.updater.manifest_url="https://example.invalid/version.json"
+	menu.updater.manifest_url=""
+	menu.updater.fallback_manifest_url=""
 	menu.updater.calls=0
+	menu.updater.status=""
 	menu.status_open=false
 	menu.donate_open=false
-	menu.press(menu.UPDATE_BOX.get_center())
+	menu.press(menu.ABOUT_UPDATE.get_center())
 	await process_frame
-	var font: Font = ThemeDB.fallback_font
-	var note_width: float = font.get_string_size(menu.RUSTORE_NOTE,HORIZONTAL_ALIGNMENT_LEFT,-1,20).x
-	var draw_branch: bool = ui_src.contains("if updater.store_channel == \"rustore\":") and ui_src.contains("panel(UPDATE_BOX,Color(\"0c1e39\"),AMBER_EDGE)")
-	draw_branch = draw_branch and ui_src.contains("line(RUSTORE_NOTE,UPDATE_BOX.position.x+12,UPDATE_BOX.get_center().y+20*0.34,UPDATE_BOX.size.x-24,20,AMBER_TINT)") and ui_src.contains("button(UPDATE_BOX,\"ПРОВЕРИТЬ ОБНОВЛЕНИЯ\",CYAN,false,22)")
-	var rustore_ui_ok: bool = menu.updater.store_channel=="rustore" and not menu.status_open and menu.updater.calls==0 and menu.updater.status=="" and not menu.donate_open and menu.screen==menu.Screen.CREATOR
-	rustore_ui_ok = rustore_ui_ok and menu.RUSTORE_NOTE=="ОБНОВЛЕНИЯ В RUSTORE" and note_width<=menu.UPDATE_BOX.size.x-24.0 and draw_branch
-	check(rustore_ui_ok,"v2.4.3 rustore channel hides the UPDATE_BOX button behind an informational note and ignores clicks without any request or modal")
+	var rustore_draw: bool = ui_src.contains("button(ABOUT_UPDATE,\"ПРОВЕРИТЬ ОБНОВЛЕНИЯ\",CYAN,false,22)") and not ui_src.contains("button(UPDATE_BOX") and not ui_src.contains("button(ALBUM_BOX")
+	var rustore_ui_ok: bool = menu.updater.store_channel=="rustore" and menu.status_open and menu.updater.calls==0 and menu.updater.status.contains("офлайн") and not menu.donate_open and menu.screen==menu.Screen.ABOUT and rustore_draw
+	check(rustore_ui_ok,"v2.7.0 ABOUT exposes the single active CHECK UPDATES button; it opens the manual dialog and reports offline without a configured server")
+	menu.back()
+	var rustore_back: bool = menu.screen==menu.Screen.ABOUT and not menu.status_open
 
 	menu.updater.store_channel="github"
 	menu.updater.manifest_url=""
+	menu.updater.fallback_manifest_url=""
 	menu.updater.calls=0
+	menu.updater.status=""
 	menu.status_open=false
-	menu.press(menu.UPDATE_BOX.get_center())
-	var github_ui_ok: bool = menu.status_open and menu.updater.calls==0 and menu.updater.status.contains("офлайн")
+	menu.press(menu.ABOUT_UPDATE.get_center())
+	var github_ui_ok: bool = menu.status_open and menu.updater.calls==0 and menu.updater.status.contains("офлайн") and rustore_back
 	menu.back()
-	github_ui_ok = github_ui_ok and menu.screen==menu.Screen.CREATOR and not menu.status_open
-	check(github_ui_ok,"v2.4.3 github channel keeps the active UPDATE_BOX button and its offline update dialog")
+	github_ui_ok = github_ui_ok and menu.screen==menu.Screen.ABOUT and not menu.status_open
+	check(github_ui_ok,"v2.7.0 github channel keeps the active ABOUT_UPDATE button and its offline update dialog")
 
 	var legal_text_ok: bool = menu.LEGAL_ONE=="Оригинальное произведение · все совпадения случайны." and menu.LEGAL_TWO=="Контент создан авторами с помощью цифровых инструментов и ИИ."
 	legal_text_ok = legal_text_ok and not menu.LEGAL_ONE.to_lower().contains("px") and not menu.LEGAL_TWO.to_lower().contains("px") and ui_src.contains("line(LEGAL_ONE,LEGAL_X,LEGAL_ONE_Y,LEGAL_W,LEGAL_PX,LEGAL_TINT)") and ui_src.contains("line(LEGAL_TWO,LEGAL_X,LEGAL_TWO_Y,LEGAL_W,LEGAL_PX,LEGAL_TINT)")
 	check(legal_text_ok,"v2.4.3 ABOUT draws the exact two-line legal disclaimer as separate small lines without 'px' or brand names")
 
 	# Conservative line boxes: glyphs extend at most one em above the baseline and a quarter em below it.
+	var about_buttons: Array[Rect2] = [menu.ABOUT_ALBUM,menu.ABOUT_PROLOGUE,menu.ABOUT_CREDITS]
+	var grammar_photo: bool = menu.ABOUT_ALBUM==Rect2(768,338,444,50) and menu.ABOUT_PROLOGUE==Rect2(768,398,444,50) and menu.ABOUT_CREDITS==Rect2(768,458,444,50)
+	grammar_photo = grammar_photo and about_buttons[0].position.y>menu.PHOTO_FRAME.end.y and is_equal_approx(about_buttons[1].position.y-about_buttons[0].end.y,about_buttons[2].position.y-about_buttons[1].end.y) and about_buttons[1].position.y-about_buttons[0].end.y==10.0
+	for i: int in 3:
+		grammar_photo = grammar_photo and about_buttons[i].size.x==444.0 and menu.ABOUT_RIGHT.encloses(about_buttons[i]) and not about_buttons[i].intersects(menu.PHOTO_FRAME)
+		for j: int in range(i+1,3):
+			grammar_photo = grammar_photo and not about_buttons[i].intersects(about_buttons[j])
 	var motto_box := Rect2(768.0,float(menu.ABOUT_MOTTO_Y)-19.0,444.0,19.0+ceil(19.0/4.0))
 	var count_box := Rect2(768.0,float(menu.ABOUT_COUNT_Y)-17.0,444.0,17.0+ceil(17.0/4.0))
 	var one_box := Rect2(float(menu.LEGAL_X),float(menu.LEGAL_ONE_Y)-float(menu.LEGAL_PX),float(menu.LEGAL_W),float(menu.LEGAL_PX)+ceil(float(menu.LEGAL_PX)/4.0))
 	var two_box := Rect2(float(menu.LEGAL_X),float(menu.LEGAL_TWO_Y)-float(menu.LEGAL_PX),float(menu.LEGAL_W),float(menu.LEGAL_PX)+ceil(float(menu.LEGAL_PX)/4.0))
 	var boxes: Array[Rect2] = [motto_box,count_box,one_box,two_box]
-	var layout_ok: bool = menu.ABOUT_MOTTO_Y==524 and menu.ABOUT_COUNT_Y==554 and menu.ABOUT_MOTTO_Y<540 and menu.ABOUT_COUNT_Y<572
-	layout_ok = layout_ok and int(menu.LEGAL_PX)==13 and int(menu.LEGAL_PX)<17 and menu.LEGAL_X==750 and menu.LEGAL_W==480 and menu.LEGAL_ONE_Y==579 and menu.LEGAL_TWO_Y==600
+	var layout_ok: bool = grammar_photo and menu.ABOUT_MOTTO_Y==534 and menu.ABOUT_COUNT_Y==561 and int(menu.LEGAL_PX)==13 and int(menu.LEGAL_PX)<17 and menu.LEGAL_X==750 and menu.LEGAL_W==480 and menu.LEGAL_ONE_Y==585 and menu.LEGAL_TWO_Y==607
 	layout_ok = layout_ok and is_equal_approx(motto_box.get_center().x,menu.ABOUT_RIGHT.get_center().x) and is_equal_approx(count_box.get_center().x,menu.ABOUT_RIGHT.get_center().x) and is_equal_approx(one_box.get_center().x,menu.ABOUT_RIGHT.get_center().x) and is_equal_approx(two_box.get_center().x,menu.ABOUT_RIGHT.get_center().x)
 	layout_ok = layout_ok and menu.ABOUT_RIGHT.encloses(motto_box) and menu.ABOUT_RIGHT.encloses(count_box) and menu.ABOUT_RIGHT.encloses(one_box) and menu.ABOUT_RIGHT.encloses(two_box)
 	for i: int in boxes.size():
-		layout_ok = layout_ok and not boxes[i].intersects(menu.ABOUT_CREDITS) and not boxes[i].intersects(menu.ABOUT_ALBUM)
+		for j: int in 3:
+			layout_ok = layout_ok and not boxes[i].intersects(about_buttons[j])
 		for j: int in range(i+1,boxes.size()):
 			layout_ok = layout_ok and not boxes[i].intersects(boxes[j])
-	check(layout_ok,"v2.4.3 ABOUT raises both captions and fits two small legal lines inside the right panel with positive gaps and no overlap of buttons or each other")
+	check(layout_ok,"v2.6.0p ABOUT raises the two captions and two small legal lines below three equal-width replay/album/credits buttons; everything fits inside the right panel with positive gaps and no overlap of photo, buttons or each other")
 	menu.free()
 	clear_dir(folder)
 
 	# --- packaging/build tooling sources: profiles are explicit and portable ---
 	var pack_profiles_ok: bool = pack_src.contains("add_argument(\"--profile\", choices=tuple(PROFILES), default=\"local\"")
-	pack_profiles_ok = pack_profiles_ok and pack_src.contains('"local": "DinoQuantum-v2.5.0.apk"') and pack_src.contains('"github": "DinoQuantum-v2.5.0-github.apk"') and pack_src.contains('"rustore": "DinoQuantum-v2.5.0-rustore.apk"')
-	pack_profiles_ok = pack_profiles_ok and pack_src.contains("def endpoints(config, profile):") and pack_src.contains("if profile == \"github\":") and pack_src.contains("elif profile == \"rustore\":")
-	pack_profiles_ok = pack_profiles_ok and pack_src.contains("store_channel=github and a non-empty strict HTTPS manifest_url") and pack_src.contains("store_channel=rustore and manifest_url=\\\"\\\"")
-	pack_profiles_ok = pack_profiles_ok and pack_src.contains("RELEASE_APK_URL = \"https://github.com/lbb4000-dotcom/dino-quantum-snake/releases/download/v2.5.0/DinoQuantum-v2.5.0-github.apk\"") and pack_src.contains("if profile == \"github\":") and pack_src.contains("draft.replace(OUT / \"version.json\")")
-	check(pack_profiles_ok,"v2.4.3 packager exposes --profile local/github/rustore with the three distinct APK names, profile-bound endpoint checks and github-only version.json")
+	pack_profiles_ok = pack_profiles_ok and pack_src.contains('"local": "DinoQuantum-v2.6.0.apk"') and pack_src.contains('"github": "DinoQuantum-v2.6.0-github.apk"') and pack_src.contains('"rustore": "DinoQuantum-v2.6.0-rustore.apk"')
+	pack_profiles_ok = pack_profiles_ok and pack_src.contains("def endpoints(config, profile):") and pack_src.contains("if profile in (\"github\", \"rustore\"):")
+	pack_profiles_ok = pack_profiles_ok and pack_src.contains("PRIMARY_MANIFEST_URL = \"https://mamazanuda.ru/dino-snake/version.json\"") and pack_src.contains("GITHUB_MANIFEST_URL = \"https://github.com/lbb4000-dotcom/dino-quantum-snake/releases/latest/download/version.json\"") and pack_src.contains("RUSTORE_URL = \"https://www.rustore.ru/catalog/app/org.dinoquantum.squad\"")
+	pack_profiles_ok = pack_profiles_ok and pack_src.contains("fallback_manifest_url") and pack_src.contains("requires strict HTTPS primary manifest_url") and pack_src.contains("requires strict HTTPS fallback_manifest_url") and pack_src.contains("rustore profile must never embed an APK download URL")
+	pack_profiles_ok = pack_profiles_ok and pack_src.contains("RELEASE_APK_URL = \"https://github.com/lbb4000-dotcom/dino-quantum-snake/releases/download/v2.6.0/DinoQuantum-v2.6.0-github.apk\"") and pack_src.contains("if profile == \"github\":") and pack_src.contains("draft.replace(OUT / \"version.json\")")
+	check(pack_profiles_ok,"v2.6.0 packager exposes --profile local/github/rustore with three distinct v2.6.0 APK names, dual strict HTTPS manifest endpoints for both release profiles, no APK URL inside rustore and github-only version.json")
 
 	# Build the forbidden workstation-path probes at runtime so no local path is stored in the public test tree.
 	var drive := "C" + ":"
@@ -4713,9 +4747,9 @@ func v243_checks() -> void:
 
 	var flow_ok: bool = flow_src.contains("STORE_CHANNEL: github") and flow_src.contains("MANIFEST_URL: ${{ vars.UPDATE_MANIFEST_URL }}") and flow_src.contains("DONATE_URL: ${{ vars.DONATE_URL }}") and flow_src.contains("STORE_CHANNEL: rustore")
 	flow_ok = flow_ok and flow_src.contains("python3 tools/package_android.py --profile github") and flow_src.contains("python3 tools/package_android.py --profile rustore")
-	flow_ok = flow_ok and flow_src.contains("build/DinoQuantum-v2.5.0-github.apk") and flow_src.contains("build/DinoQuantum-v2.5.0-rustore.apk") and flow_src.contains("build/version.json")
-	flow_ok = flow_ok and flow_src.contains("DinoQuantum-$TAG-github.apk") and flow_src.contains("(\"manifest_url\", \"\")") and flow_src.contains("releases/download/v2.5.0/DinoQuantum-v2.5.0-github.apk") and flow_src.contains("--clobber")
-	check(flow_ok,"v2.4.3 workflow builds and uploads both profiles in one run, keeps RuStore manifest empty and publishes exactly DinoQuantum-$TAG-github.apk with version.json")
+	flow_ok = flow_ok and flow_src.contains("build/DinoQuantum-v2.6.0-github.apk") and flow_src.contains("build/DinoQuantum-v2.6.0-rustore.apk") and flow_src.contains("build/version.json")
+	flow_ok = flow_ok and flow_src.contains("DinoQuantum-$TAG-github.apk") and flow_src.contains("(\"manifest_url\", primary)") and flow_src.contains("(\"fallback_manifest_url\", fallback)") and flow_src.contains("releases/download/v2.6.0/DinoQuantum-v2.6.0-github.apk") and flow_src.contains("--clobber")
+	check(flow_ok,"v2.6.0 workflow builds and uploads both profiles in one run, configures both manifest fields for github and rustore and publishes exactly DinoQuantum-$TAG-github.apk with version.json")
 
 func v250_seed(folder: String, language: String, prologue_seen: bool) -> SaveManager:
 	DirAccess.make_dir_recursive_absolute(folder)
@@ -5045,8 +5079,25 @@ func v250_checks() -> void:
 	var hud_en_ok: bool = Loc.active_lang=="en" and arena.battle.names[0].text=="YOU" and arena.battle.names[1].text=="SPARK" and arena.battle.mega_a=="MEGA-" and arena.battle.mega_b=="POWER" and arena.hud.notices[0].text=="TAIL BITTEN OFF!" and arena.hud.notices[1].text=="RINGED! ×2 LOOT!" and arena.hud.hit_banner.text=="-1 LEVEL!" and arena.hud.drive.text=="DRIVE ×" and arena.hud.ram_label.text=="MB" and arena.hud.tutorial_labels[0].text.begins_with("TUTORIAL 1/4") and arena.hud.tutorial_success_label.text.begins_with("GREAT JOB") and arena.hud.cause_labels.size()==12
 	for label: Label in arena.hud.cause_labels:
 		hud_en_ok = hud_en_ok and not Loc.has_cyrillic(label.text)
-	for i: int in 120:
+	# Same burn-in as the RU frame run: warm this arena instance's lazy GDScript call caches.
+	for i: int in 720:
+		if i%500==0:
+			arena.sim.mega_charge = 100
+			arena.pilot.mega_pressed = true
+			arena.sim.start_event(1+floori(i/500.0))
+			arena.sim.trails[2+floori(i/500.0)].mass += 1000
+		if i % 150 == 0:
+			arena.touch(1,arena.pilot.boost,true)
+			arena.touch(2,Vector2(200,510),true)
+		if i % 150 == 45:
+			arena.touch(1,arena.pilot.boost,false)
+			arena.touch(2,Vector2(200,510),false)
+		arena.pilot.course = Vector2.from_angle(i*0.02)
 		arena._physics_process(Simulation.DT)
+		# Fill every pre-created floating slot during burn-in; measured frames below add no warm-up events.
+		arena.sim.fx_emit(i%10,Vector2(300.0+(i%16)*40.0,400.0+(i%10)*20.0))
+		if i%5==0:
+			arena.sim.fx_emit((i*3)%10,Vector2(600.0+(i%16)*40.0,500.0+(i%10)*20.0))
 		arena._process(Simulation.DT)
 	var mem: int = OS.get_static_memory_usage()
 	var objects: int = int(Performance.get_monitor(Performance.OBJECT_COUNT))
@@ -5091,27 +5142,1677 @@ func v250_checks() -> void:
 	var flow_src: String = FileAccess.get_file_as_string("res://.github/workflows/build-android.yml")
 	var build_src: String = FileAccess.get_file_as_string("res://tools/build.ps1")
 	var up = preload("res://src/update_manager.gd")
-	var version_ok: bool = up.CODE==20 and up.VERSION=="2.5.0" and str(ProjectSettings.get_setting("application/config/version"))=="2.5.0" and project_src.contains("config/version=\"2.5.0\"") and preset_src.contains("version/code=20") and preset_src.contains("version/name=\"2.5.0\"")
-	version_ok = version_ok and pack_src.contains("VERSION = \"2.5.0\"") and pack_src.contains("CODE = 20") and pack_src.contains("DinoQuantum-v2.5.0.apk") and pack_src.contains("DinoQuantum-v2.5.0-github.apk") and pack_src.contains("DinoQuantum-v2.5.0-rustore.apk") and pack_src.contains("releases/download/v2.5.0/DinoQuantum-v2.5.0-github.apk") and pack_src.contains("NOTES = \"Полная русская и английская локализация")
-	check(version_ok,"v2.5.0 release metadata is consistent: versionCode 20 in project/export/updater/packager, three v2.5.0 APK names, release URL and updated localization notes")
+	var version_ok: bool = up.CODE==21 and up.VERSION=="2.6.0" and str(ProjectSettings.get_setting("application/config/version"))=="2.6.0" and project_src.contains("config/version=\"2.6.0\"") and preset_src.contains("version/code=21") and preset_src.contains("version/name=\"2.6.0\"")
+	version_ok = version_ok and pack_src.contains("VERSION = \"2.6.0\"") and pack_src.contains("CODE = 21") and pack_src.contains("DinoQuantum-v2.6.0.apk") and pack_src.contains("DinoQuantum-v2.6.0-github.apk") and pack_src.contains("DinoQuantum-v2.6.0-rustore.apk") and pack_src.contains("releases/download/v2.6.0/DinoQuantum-v2.6.0-github.apk") and pack_src.contains("NOTES = \"Иллюстрированная Дино-База с 10 динозаврами и живой парк у водопада") and (project_src.contains("fallback_manifest_url=\"\"") or flow_src.contains("fallback_manifest_url"))
+	check(version_ok,"v2.6.0 release metadata is consistent: versionCode 21 in project/export/updater/packager, three v2.6.0 APK names, release URL, empty fallback default and updated notes")
 	var sha512 := "8f461c7d6e91a0fbabfc95b1e4ca70ff1732c6f2920956a16b086ec2a85b5f7e238baf4dbce60dcc5630fae3bcb9a1fa2ae2027b92cb495c02d082705715e441"
 	var flow_ok: bool = flow_src.contains(sha512+"  $templates\" | sha512sum --check") and not flow_src.contains("sha256sum") and flow_src.contains("ubuntu-24.04")
-	flow_ok = flow_ok and flow_src.contains("DinoQuantum-v2.5.0-github.apk") and flow_src.contains("DinoQuantum-v2.5.0-rustore.apk") and flow_src.contains("v2.5.0") and flow_src.contains("manifest[\"version_code\"] != 20") and flow_src.contains("manifest[\"version\"] != \"2.5.0\"")
+	flow_ok = flow_ok and flow_src.contains("DinoQuantum-v2.6.0-github.apk") and flow_src.contains("DinoQuantum-v2.6.0-rustore.apk") and flow_src.contains("v2.6.0") and flow_src.contains("manifest[\"version_code\"] != 21") and flow_src.contains("manifest[\"version\"] != \"2.6.0\"")
 	var local_leak := false
 	for source: String in [pack_src,build_src,flow_src,project_src,preset_src]:
 		local_leak = local_leak or source.contains("C:/zapret2") or source.contains("C:\\zapret2") or source.contains("C:/Users/Krot") or source.contains("C:\\Users\\Krot") or source.contains("hermes-agent")
 	var guard_src: String = FileAccess.get_file_as_string("res://tests/run.gd")
 	var guard_ok: bool = guard_src.contains("not DirAccess.dir_exists_absolute(ProjectSettings.globalize_path(\"res://assets_raw\"))") and not pack_src.contains("C:/zapret2") and not pack_src.contains("\\Users\\Krot")
-	check(flow_ok and not local_leak and guard_ok,"v2.5.0 workflow pins the official Godot 4.4.1 template with sha512sum --check (never sha256sum), targets v2.5.0/20 and no personal workstation paths leak into distribution sources")
+	check(flow_ok and not local_leak and guard_ok,"v2.6.0 workflow pins the official Godot 4.4.1 template with the original sha512sum --check (never sha256sum), targets v2.6.0/21 and no personal workstation paths leak into distribution sources")
 	var readme_ru: String = FileAccess.get_file_as_string("res://README.md")
 	var readme_en: String = FileAccess.get_file_as_string("res://README_EN.md")
-	var docs_ok: bool = readme_ru.begins_with("🇷🇺 Русский | 🇬🇧 English") and readme_ru.contains("README_EN.md") and readme_ru.contains("Телефон и планшет") and not readme_ru.contains("Телефон и планета") and readme_ru.contains("2.5.0") and not readme_ru.contains("2.4.3")
+	var docs_ok: bool = readme_ru.begins_with("🇷🇺 Русский | 🇬🇧 English") and readme_ru.contains("README_EN.md") and readme_ru.contains("Телефон и планшет") and not readme_ru.contains("Телефон и планета") and readme_ru.contains("2.6.0") and not readme_ru.contains("2.5.0") and not readme_ru.contains("2.4.3")
+	docs_ok = docs_ok and readme_ru.contains("Квантовый Турнир") and readme_ru.contains("три фазы") and readme_ru.contains("Чемпиона") and readme_ru.contains("серия") and readme_ru.contains("силуэтом Дино-Змея") and readme_ru.contains("перетаскивать") and readme_ru.contains("Всплывающие боевые тексты") and readme_ru.contains("тихо проверяет")
+	docs_ok = docs_ok and readme_ru.contains("Она никогда не открывает прямую ссылку на APK") and readme_ru.contains("тихая проверка") and readme_ru.contains("versionCode 21") and readme_ru.contains("fallback_manifest_url")
 	docs_ok = docs_ok and readme_en.contains("Quantum Dino-Snake: Artem's Squad") and readme_en.contains("Auto / Русский / English") and readme_en.contains("Godot 4.4.1") and readme_en.contains("releases") and readme_en.contains("https://mamazanuda.ru/dino-snake/") and readme_en.contains("Legal Notice and Disclaimer")
+	docs_ok = docs_ok and readme_en.contains("Quantum Tournament") and readme_en.contains("three phases") and readme_en.contains("Arena Champion") and readme_en.contains("streak") and readme_en.contains("schematic") and readme_en.contains("drag it") and readme_en.contains("Floating battle texts") and readme_en.contains("Quiet updates") and readme_en.contains("never opens the direct APK URL") and readme_en.contains("2.6.0") and not readme_en.contains("2.5.0") and not readme_en.contains("four-second")
 	docs_ok = docs_ok and readme_en.contains("All characters and events are fictional.") and readme_en.contains("purely coincidental") and readme_en.contains("not affiliated with, sponsored by or endorsed by any third-party rights holder") and readme_en.contains("using digital tools and AI") and readme_en.contains("not covered by the MIT license") and not readme_en.contains("Telegram") and not readme_en.contains("Google Play")
-	check(docs_ok,"v2.5.0 README.md has RU/EN navigation, English auto/manual summary, corrected 'телефон и планшет' and current profile names; README_EN.md mirrors the game, controls, five seasons, build and full legal disclaimer")
+	check(docs_ok,"v2.6.0 README.md and README_EN.md document the Quantum Tournament, Hangar drag-and-drop, floating battle texts, quiet GitHub/RuStore updates without APK download in RuStore, new profiles and the full legal disclaimer")
 	# Leave the shared process in its original RU test mode for any future checks.
 	Loc.locale_override = original_override
 	Loc.apply("ru")
+
+func v260_fill_rich(storage: SaveManager, lang: String = "ru") -> void:
+	var d: Dictionary = storage.blank()
+	d.settings.language = lang
+	d.prologue_seen = true
+	d.tutorial_done = true
+	d.welcome_gift_done = true
+	d.coins = 1280
+	d.stats.runs = 1
+	d.inventory = [
+		{"id":0,"rarity":0,"level":2},{"id":1,"rarity":1,"level":3},{"id":2,"rarity":3,"level":5},
+		{"id":4,"rarity":1,"level":2},{"id":5,"rarity":2,"level":3},
+		{"id":7,"rarity":0,"level":1},{"id":8,"rarity":2,"level":3},
+		{"id":11,"rarity":3,"level":4}
+	]
+	d.equipped = [0,3,5,7]
+	storage.data = d
+	storage.save()
+
+func v260_pointer(m: Node2D, p: Vector2) -> Vector2:
+	return m.origin+p*m.factor
+
+func v260_mouse(p: Vector2, pressed: bool) -> InputEventMouseButton:
+	var event := InputEventMouseButton.new()
+	event.button_index = MOUSE_BUTTON_LEFT
+	event.pressed = pressed
+	event.position = p
+	return event
+
+func v260_touch(p: Vector2, pressed: bool, index: int = 0) -> InputEventScreenTouch:
+	var event := InputEventScreenTouch.new()
+	event.index = index
+	event.pressed = pressed
+	event.position = p
+	return event
+
+func v260_drag(p: Vector2, index: int = 0) -> InputEventScreenDrag:
+	var event := InputEventScreenDrag.new()
+	event.index = index
+	event.position = p
+	event.relative = Vector2(12,8)
+	return event
+
+func v260_benchmark() -> void:
+	var s := Simulation.new(9917,Simulation.GEMS,-1,5,null,false,true,9917%5)
+	s.deck.mask = 33
+	for i: int in 5000:
+		s.trails[0].grace = 1.0
+		if s.arena_champion>=0 and s.is_active(s.arena_champion):
+			s.trails[s.arena_champion].grace = 1.0
+		if i==0:
+			s.start_event(ArenaPowers.Event.SHOWER)
+			s.attach(2)
+		if i%480==0:
+			s.attach(0)
+			s.attach(2)
+			s.attach(3)
+			s.start_event(1+(floori(i/480.0))%4)
+		s.step(Vector2.from_angle(i*0.012),i%200<41)
+	var before: int = OS.get_static_memory_usage()
+	var objects: int = int(Performance.get_monitor(Performance.OBJECT_COUNT))
+	var total: int = 0
+	var drift: int = 0
+	var min_crystals := 9999
+	var stable_sum := true
+	var stable_finish := true
+	for i: int in 6000:
+		var aim := Vector2.from_angle((i+5000)*0.012)
+		if i%480==0:
+			s.attach(0)
+			s.attach(2)
+			s.attach(3)
+			s.start_event(1+(floori(i/480.0))%4)
+		s.trails[0].grace = 1.0
+		if s.arena_champion>=0 and s.is_active(s.arena_champion):
+			s.trails[s.arena_champion].grace = 1.0
+		var started: int = Time.get_ticks_usec()
+		s.step(aim,i%200<41)
+		total += Time.get_ticks_usec()-started
+		min_crystals = mini(min_crystals,s.crystal.count)
+		stable_sum = stable_sum and s.crystal.count+s.inventory.available==600
+		stable_finish = stable_finish and not s.tournament_finished()
+		drift = maxi(drift,absi(OS.get_static_memory_usage()-before))
+	var net: int = OS.get_static_memory_usage()-before
+	var diff: int = int(Performance.get_monitor(Performance.OBJECT_COUNT))-objects
+	print("TOURNAMENT BENCH warmup=5000 samples=6000 mean_us=",total/6000.0," NET static_bytes=",net," objects=",diff," max_abs_drift=",drift," tick=",s.tick," phase=",s.tournament_phase," alive=",s.alive," min_gems=",min_crystals)
+	check(stable_sum and stable_finish and min_crystals>=500 and s.trails.size()==15 and s.tick==11000 and s.tournament_phase==Simulation.TournamentPhase.FINAL and s.alive==2 and is_equal_approx(s.edge,Simulation.TOURNAMENT_FINAL_EDGE) and total<9000000 and net==0 and diff==0 and drift==0,"v2.6.0a tournament benchmark: 6000 active steps through CUT into FINAL below 1.5 ms, NET 0 bytes / 0 objects and zero per-step drift")
+
+func v260_checks() -> void:
+	var original_override: String = Loc.locale_override
+	Loc.locale_override = "ru"
+	Loc.apply("ru")
+	# --- Backward-compatible Simulation constructor and five arena layouts ---
+	var plain := Simulation.new(77,0,-1,2)
+	var inert := Simulation.new(77,0,-1,2,null,false,false,4)
+	var plain_zeros := true
+	for flag: int in plain.eliminated:
+		plain_zeros = plain_zeros and flag==0
+	var compat_ok: bool = not plain.tournament_mode and not plain.tournament_finished() and plain.eliminated.size()==15 and plain_zeros and inert.obs_pos==plain.obs_pos and inert.obs_kind==plain.obs_kind and inert.obs_count==plain.obs_count
+	var first_t := Simulation.new(260,500,-1,5,null,false,true,2)
+	check(compat_ok and first_t.tournament_mode and first_t.arena_biome==2 and first_t.mission==null and first_t.actors==15 and first_t.alive==15 and first_t.tournament_phase==Simulation.TournamentPhase.RUSH and first_t.arena_champion==-1,"v2.6.0a Simulation defaults remain free-play while optional tournament/biome flags start a 15-snake Quantum Tournament with zero elimination flags")
+	var layouts_ok := true
+	var signatures := {}
+	for b: int in 5:
+		var trial := Simulation.new(6317+b,500,-1,5,null,false,true,b)
+		var reference := ArenaPowers.new()
+		reference.layout_obstacles(b)
+		layouts_ok = layouts_ok and trial.arena_biome==b and trial.obs_count==reference.obs_count and trial.obs_pos.slice(0,trial.obs_count)==reference.obs_pos.slice(0,reference.obs_count) and trial.obs_kind.slice(0,trial.obs_count)==reference.obs_kind.slice(0,reference.obs_count)
+		var sig := ""
+		for k: int in trial.obs_count:
+			sig += str(trial.obs_kind[k])+":"+str(trial.obs_pos[k])+";"
+		signatures[sig] = true
+	check(layouts_ok and signatures.size()==5,"v2.6.0a each of five tournament biomes builds its own obstacle layout from layout_obstacles(biome)")
+
+	var rotate_dir := fixture_dir.path_join("v260_rotate")
+	clear_dir(rotate_dir)
+	var rotate_save := v250_seed(rotate_dir,"ru",true)
+	var rot_menu: Node2D = load("res://menu.tscn").instantiate()
+	rot_menu.save = rotate_save
+	root.add_child(rot_menu)
+	await process_frame
+	var rotation_ok := true
+	var arena_src := FileAccess.get_file_as_string("res://src/arena.gd")
+	var tiles_expected: Array[String] = ["jungle.svg","lava.svg","ice.svg","storm.svg","core.svg"]
+	var arena_tracks: Array[int] = [MusicRack.Track.JUNGLE,MusicRack.Track.LAVA,MusicRack.Track.ICE,MusicRack.Track.STORM,MusicRack.Track.FINAL]
+	for b: int in 5:
+		rot_menu.save.data.stats.runs = b
+		rot_menu.home()
+		await process_frame
+		rot_menu.play(-1)
+		await process_frame
+		var played_arena: Node2D = rot_menu.arena
+		var expected_layout := Simulation.new(6321,500,-1,5,null,false,true,b)
+		rotation_ok = rotation_ok and played_arena!=null and played_arena.tournament_mode and played_arena.sim.tournament_mode and played_arena.sim.arena_biome==b and played_arena.music.current==arena_tracks[b] and MusicRack.tournament_track(b)==arena_tracks[b] and played_arena.TILES[b].resource_path.ends_with(tiles_expected[b]) and played_arena.sim.obs_count==expected_layout.obs_count and played_arena.sim.obs_pos==expected_layout.obs_pos and played_arena.sim.obs_kind==expected_layout.obs_kind
+		rot_menu.home()
+		await process_frame
+	rotation_ok = rotation_ok and arena_src.contains("TILES[sim.arena_biome if tournament_mode else maxi(sector,0)]") and arena_src.contains("MusicRack.Track.FINAL") and arena_src.contains("music.battle(arena_biome,false)")
+	check(rotation_ok,"v2.6.0a menu.play(-1) selects tournament biome by runs%5, maps all five biomes to their tile/layout and battle themes including the fifth FINAL theme")
+	rot_menu.free()
+	await process_frame
+	clear_dir(rotate_dir)
+
+	# --- Three phases, respawn cutoff, zero-reallocation elimination and champion ---
+	var s := Simulation.new(2601,500,-1,5,null,false,true,2)
+	var ref_bot: Trail = s.trails[1]
+	s.trails[0].grace = 5.0
+	s.trails[1].hit = true
+	s.resolve()
+	var rush_respawn: bool = not s.eliminated[1] and s.is_active(1) and s.alive==15 and s.tournament_phase==Simulation.TournamentPhase.RUSH and s.trails[1]==ref_bot and s.trails.size()==15 and s.eliminated.size()==15
+	s.trails[0].grace = 5.0
+	s.tick = Simulation.TOURNAMENT_RUSH_TICKS
+	s.tournament_update()
+	var elim_started: bool = s.tournament_phase==Simulation.TournamentPhase.ELIMINATION and s.arena_champion==-1 and is_equal_approx(s.edge,Simulation.EDGE)
+	var cut_pos: Vector2 = s.trails[1].body[0]
+	s.trails[1].hit = true
+	s.resolve()
+	s.rebuild_hulls()
+	var hull_nodes: int = s.hulls.query(Simulation.CENTER,6000.0)
+	var expected_hull_nodes: int = 0
+	var no_bot_in_hull := true
+	for i: int in s.actors:
+		if s.is_active(i):
+			expected_hull_nodes += s.trails[i].count
+	for j: int in hull_nodes:
+		@warning_ignore("integer_division")
+		if int(s.hulls.nearby[j]/Trail.CAP)==1:
+			no_bot_in_hull = false
+	var cut_ok: bool = s.tournament_phase==Simulation.TournamentPhase.ELIMINATION and s.eliminated[1]==1 and not s.is_active(1) and s.alive==14 and s.trails[1]==ref_bot and s.trails.size()==15 and s.eliminated.size()==15 and s.get("trails")!=null and no_bot_in_hull and hull_nodes==expected_hull_nodes
+	check(rush_respawn and elim_started and cut_ok,"v2.6.0a tournament RUSH allows bot respawn; tick 3600 enters CUT, the hit bot is marked eliminated without recreating arrays and disappears from the live hull index")
+	var monotonic := true
+	var previous_edge: float = s.edge
+	var timeline: Array[int] = [3700,4200,4800,5500,6300,7000,7199,7200,7500,8100,8500]
+	for moment: int in timeline:
+		s.tick = moment
+		s.tournament_update()
+		monotonic = monotonic and s.edge>=previous_edge-0.0001 and s.edge<=Simulation.TOURNAMENT_FINAL_EDGE+0.001
+		previous_edge = s.edge
+	for extra: int in Simulation.TOURNAMENT_FINAL_SHRINK:
+		s.tick += 1
+		s.tournament_update()
+		monotonic = monotonic and s.edge>=previous_edge-0.0001 and s.edge<=Simulation.TOURNAMENT_FINAL_EDGE+0.001
+		previous_edge = s.edge
+	var strongest := -1
+	for i: int in range(1,s.actors):
+		if s.is_active(i) and (strongest<0 or s.trails[i].mass>s.trails[strongest].mass):
+			strongest = i
+	var champion: Trail = s.trails[s.arena_champion] if s.arena_champion>=0 else null
+	var champion_ok: bool = s.tournament_phase==Simulation.TournamentPhase.FINAL and s.arena_champion==strongest and s.arena_champion>0 and champion!=null and champion.level>=6 and champion.mass>=Trail.THRESHOLD[5] and is_equal_approx(s.bot_speed(s.arena_champion),s.base_speed(champion,champion.enemy_class)*1.2)
+	var hero_for_hunt: Trail = s.trails[0]
+	var prey_x: float = hero_for_hunt.body[0].x+220.0
+	champion.body[0] = Vector2(prey_x-420.0,hero_for_hunt.body[0].y)
+	if (s.tick+s.arena_champion)%4==0:
+		s.tick += 1
+	var prey: Vector2 = hero_for_hunt.body[0]-champion.body[0]+Vector2.from_angle(hero_for_hunt.angle)*92.0
+	var aggressive: bool = absf(angle_difference(s.steer_bot(champion,s.arena_champion),prey.angle()))<0.001
+	champion.body[0] = hero_for_hunt.body[0]+Vector2(180,0)
+	s.hunt_ticks[s.arena_champion] = 0
+	var lunge: bool = s.hunter_dash(s.arena_champion)
+	check(monotonic and is_equal_approx(s.edge,Simulation.TOURNAMENT_FINAL_EDGE) and champion_ok and aggressive and lunge,"v2.6.0a CUT wall only advances; tick 7200 enters FINAL, crowns the strongest remaining bot at level 6+, gives +20% speed, aimed pursuit and a champion dash")
+
+	var v := Simulation.new(2602,500,-1,5,null,false,true,3)
+	v.tick = Simulation.TOURNAMENT_RUSH_TICKS
+	v.tournament_update()
+	for i: int in range(2,v.actors):
+		v.eliminate_bot(i)
+	v.rebuild_hulls()
+	v.rank_top()
+	v.tournament_update()
+	var pre_final: bool = v.alive==2 and v.tournament_phase==Simulation.TournamentPhase.FINAL and v.arena_champion==1
+	v.trails[0].grace = 5.0
+	v.trails[1].hit = true
+	v.resolve()
+	var frozen_tick: int = v.tick
+	v.step(Vector2.RIGHT,false)
+	var victory_ok: bool = pre_final and v.alive==1 and v.tournament_won and v.tournament_phase==Simulation.TournamentPhase.WON and v.tournament_finished() and not v.eliminated[0] and v.tick==frozen_tick and (v.sound_mask&(1<<ArenaPowers.Sound.FANFARE))!=0 and (v.sound_mask&(1<<ArenaPowers.Sound.WIN))!=0
+	check(victory_ok,"v2.6.0a tournament win requires alive == 1 with the player surviving, sets tournament_won and plays fanfare/victory without advancing afterward")
+
+	# --- Persistent rewards and streak: fixed champion payout, third-win key, loss reset ---
+	var reward_dir := fixture_dir.path_join("v260_rewards")
+	clear_dir(reward_dir)
+	DirAccess.make_dir_recursive_absolute(reward_dir)
+	await process_frame
+	var rs := SaveManager.new(reward_dir)
+	rs.data = rs.blank()
+	rs.data.xp = 3800
+	rs.data.pilot_level = 20
+	rs.data.pilot_paid = 20
+	rs.data.coins = 0
+	rs.data.trophies = 0
+	rs.data.free_chests = 0
+	var streak_ok := true
+	for n: int in range(1,4):
+		var win_sim := Simulation.new(3000+n,0,-1,5,null,false,true,(n-1)%5)
+		win_sim.tournament_won = true
+		win_sim.tournament_phase = Simulation.TournamentPhase.WON
+		win_sim.alive = 1
+		win_sim.tick = 5000+n*20
+		win_sim.goals.best = 3
+		win_sim.run_coins = 55
+		win_sim.kills = 2
+		win_sim.score = 900
+		if n==2:
+			# v2.9 DEF-14: the Champion purse is no longer excluded from coin multipliers.
+			win_sim.battle_money = 17
+			win_sim.bonus.coins = 1.3
+		var expected_coins: int = roundi((120+win_sim.battle_money)*win_sim.bonus.coins)
+		var before_coins: int = int(rs.data.coins)
+		var before_free: int = int(rs.data.free_chests)
+		var pay := rs.settle(win_sim,true,false)
+		streak_ok = streak_ok and pay.get("tournament",false) and pay.get("arena_won",false) and int(pay.coins)==expected_coins and expected_coins>=roundi(120*win_sim.bonus.coins) and int(pay.xp)==120 and int(pay.cups)==35 and int(pay.arena_wins)==n and int(pay.arena_streak)==n and int(rs.data.coins)==before_coins+expected_coins and int(rs.data.trophies)==35*n and int(rs.data.stats.arena_wins)==n and int(rs.data.stats.arena_streak)==n and rs.data.free_chests==before_free+(1 if n==3 else 0) and bool(pay.streak_bonus)==(n==3)
+		if n==2:
+			streak_ok = streak_ok and expected_coins==roundi((120+17)*1.3) and expected_coins==178
+		if n==3:
+			streak_ok = streak_ok and rs.data.free_chests==1 and rs.settle(win_sim,true,false).is_empty() and rs.data.free_chests==1
+	check(streak_ok,"v2.9 DEF-14 Arena Champion pays a 120-coin base purse plus battle_money, all multiplied by bonus.coins (178 at x1.3 with 17 collected), +35 cups and +120 XP; counts arena_wins/streak and grants one Common key only on the third consecutive win")
+	var loss_sim := Simulation.new(3100,0,-1,5,null,false,true,0)
+	loss_sim.tournament_phase = Simulation.TournamentPhase.LOST
+	loss_sim.tick = 960
+	loss_sim.crashes = 1
+	loss_sim.goals.place = 12
+	var loss_pay := rs.settle(loss_sim,false,true)
+	var after_win := Simulation.new(3101,0,-1,5,null,false,true,1)
+	after_win.tournament_won = true
+	after_win.tournament_phase = Simulation.TournamentPhase.WON
+	after_win.alive = 1
+	after_win.tick = 5200
+	var resume_pay := rs.settle(after_win,true,false)
+	var reloaded := SaveManager.new(reward_dir)
+	reloaded.restore()
+	var persist_ok: bool = loss_pay.get("tournament",false) and not loss_pay.get("arena_won",true) and int(loss_pay.arena_streak)==0 and int(loss_pay.arena_wins)==3 and int(resume_pay.arena_streak)==1 and int(resume_pay.arena_wins)==4 and not bool(resume_pay.streak_bonus) and rs.data.free_chests==1 and int(reloaded.data.stats.arena_wins)==4 and int(reloaded.data.stats.arena_streak)==1
+	check(persist_ok,"v2.6.0a defeat resets arena_streak to zero while keeping arena_wins; a new streak starts at one and both counters round-trip on disk")
+	var old_raw: Dictionary = rs.blank()
+	old_raw.stats.erase("arena_wins")
+	old_raw.stats.erase("arena_streak")
+	old_raw.coins = 4321
+	old_raw.xp = 560
+	old_raw.pilot_level = 3
+	old_raw.pilot_paid = 3
+	old_raw.trophies = 275
+	old_raw.stage_stars[0] = 3
+	old_raw.stage_stars[19] = 2
+	old_raw.stats.kills = 77
+	var old_dir := fixture_dir.path_join("v260_old_save")
+	clear_dir(old_dir)
+	DirAccess.make_dir_recursive_absolute(old_dir)
+	var old_path: String = old_dir.path_join("save_v2.json")
+	put_text(old_path,JSON.stringify(old_raw))
+	var migrated := SaveManager.new(old_dir)
+	migrated.restore()
+	var migrated_raw: Dictionary = migrated.read(old_path)
+	var migration_ok: bool = migrated_raw.get("stats",{}).has("arena_wins") and migrated_raw.get("stats",{}).has("arena_streak") and int(migrated.data.stats.arena_wins)==0 and int(migrated.data.stats.arena_streak)==0 and int(migrated.data.coins)==4321 and int(migrated.data.xp)==560 and migrated.stars()==5 and int(migrated.data.stats.kills)==77 and int(migrated.data.stage_stars[19])==2 and not migrated.failed
+	var decode_old := SaveManager.new()
+	decode_old.decode(old_raw)
+	migration_ok = migration_ok and int(decode_old.data.stats.arena_wins)==0 and int(decode_old.data.stats.arena_streak)==0 and decode_old.stars()==5
+	check(migration_ok,"v2.6.0a pre-Arena saves without arena_wins/arena_streak decode to zero and are rewritten once with all prior progress intact")
+	clear_dir(old_dir)
+	clear_dir(reward_dir)
+
+	# --- Tournament scene: MultiMesh dust, warm-up, live counter, hidden eliminated, music FINAL -> BOSS ---
+	Loc.apply("ru")
+	var rack := MusicRack.new()
+	root.add_child(rack)
+	await process_frame
+	var story_dir := fixture_dir.path_join("v260_arena_view")
+	clear_dir(story_dir)
+	DirAccess.make_dir_recursive_absolute(story_dir)
+	var story_save := SaveManager.new(story_dir)
+	v260_fill_rich(story_save,"ru")
+	var ta: Node2D = load("res://arena.tscn").instantiate()
+	ta.tournament_mode = true
+	ta.arena_biome = 1
+	ta.profile = PROFILE.new(story_save.data)
+	ta.options = story_save.data.settings
+	ta.seed_value = 6321
+	ta.music = rack
+	ta.choices_enabled = false
+	root.add_child(ta)
+	ta.set_physics_process(false)
+	await process_frame
+	var sim_a: Simulation = ta.sim
+	var dust_ok: bool = ta.dust is MultiMeshInstance2D and ta.dust.multimesh!=null and ta.dust.multimesh.instance_count==60 and ta.dust.get_child_count()==0 and ta.dust.texture.resource_path.ends_with("gem.svg")
+	var dust_sprites := 0
+	for child: Node in ta.get_children():
+		if child is Sprite2D and child.texture==ta.dust.texture:
+			dust_sprites += 1
+	var hud_src := FileAccess.get_file_as_string("res://src/hud.gd")
+	var warm_ok: bool = ArenaHUD.glyphs_warmed and ArenaHUD.GLYPH_WARMUP.contains("АБВГ") and ArenaHUD.GLYPH_WARMUP.contains("ABCDEFGHIJKLMNOPQRSTUVWXYZ") and ArenaHUD.GLYPH_WARMUP.contains("0123456789") and hud_src.contains("warm_glyphs_once()") and ta.hud.tournament_titles.size()==5
+	check(dust_ok and dust_sprites==0 and sim_a.tournament_mode and rack.current==MusicRack.Track.LAVA,"v2.6.0a arena dust is one MultiMeshInstance2D with 60 gem instances and no Sprite2D dust nodes; tournament attaches the selected Lava theme")
+	check(warm_ok,"v2.6.0a arena setup warms the font glyph atlas once with Cyrillic, Latin and digits and pre-shapes all five tournament phase headings for allocation-free HUD updates")
+	# The four visible attachments keep their native colours, including Armor and Core.
+	ta._process(Simulation.DT)
+	var attachments := true
+	for i: int in 4:
+		var expected_id: int = int(story_save.data.inventory[story_save.data.equipped[i]].id)
+		attachments = attachments and ta.rpg.gear[i].modulate.a==1.0 and ta.rpg.gear[i].modulate==Color.WHITE and ta.rpg.gear[i].frame==expected_id
+	var hero_a: Trail = sim_a.trails[0]
+	ta.rpg.paint(sim_a)
+	attachments = attachments and ta.rpg.gear[1].position==hero_a.body[mini(7,hero_a.count-1)] and ta.rpg.gear[3].position==hero_a.body[3] and ta.rpg.gear[3].position!=hero_a.body[0] and ta.rpg.gear[1].position!=hero_a.body[0]
+	var partial_save := SaveManager.new(story_dir)
+	partial_save.data = story_save.blank()
+	partial_save.data.inventory = [{"id":2,"rarity":3,"level":1},{"id":8,"rarity":2,"level":1}]
+	partial_save.data.equipped = [0,-1,1,-1]
+	var partial_layer := CanvasLayer.new()
+	root.add_child(partial_layer)
+	var partial_view: Node2D = preload("res://src/rpg_view.gd").new()
+	partial_layer.add_child(partial_view)
+	partial_view.setup(partial_layer,PROFILE.new(partial_save.data))
+	attachments = attachments and partial_view.gear[0].modulate.a==1.0 and partial_view.gear[1].modulate.a==0.0 and partial_view.gear[2].modulate.a==1.0 and partial_view.gear[3].modulate.a==0.0
+	partial_layer.free()
+	check(attachments,"v2.6.0a rpg_view draws all four equipped modules in native colours with Armor/Core positioned clear of the head and keeps empty slots hidden")
+
+	# Live tournament HUD and hidden eliminated markers.
+	sim_a.tick = 3720
+	sim_a.tournament_phase = Simulation.TournamentPhase.ELIMINATION
+	sim_a.tournament_update()
+	ta.last_tournament_phase = sim_a.tournament_phase
+	if sim_a.is_active(14):
+		sim_a.eliminate_bot(14)
+	sim_a.rebuild_hulls()
+	sim_a.rank_top()
+	ta.camera.position = sim_a.trails[0].body[0]
+	sim_a.cam_center = ta.camera.position
+	sim_a.cam_half = ta.half_view()
+	ta._process(Simulation.DT)
+	ta._process(Simulation.DT)
+	var heads_visible: int = RenderingServer.multimesh_get_visible_instances(ta.heads.get_rid())
+	var live_ok: bool = ta.hud.tournament_title.text=="ОТСЕВ · АРЕНА СЖИМАЕТСЯ" and ta.hud.tournament_title.visible and ta.hud.tournament_alive_title.visible and ta.hud.tournament_value.value==sim_a.alive and ta.hud.tournament_alive_title.text=="ОСТАЛОСЬ:" and ta.hud.tournament_alive_suffix.text=="/ 15" and not sim_a.is_active(14) and sim_a.alive==14 and heads_visible<=13 and ta.effects.tags[13].visible==false and ta.effects.markers[13].modulate.a==0 and ta.hud.dots[14].modulate.a==0 and ta.battle.names[14].modulate.a==0
+	check(live_ok,"v2.6.0a CUT phase shows live ОСТАЛОСЬ: N / 15 readout and hides an eliminated bot from paint, effects tags, HUD dots and leaderboard")
+	var player_gear_ok: bool = ta.rpg.gear[0].modulate.a==1.0 and ta.rpg.gear[1].modulate.a==1.0 and ta.rpg.gear[2].modulate.a==1.0 and ta.rpg.gear[3].modulate.a==1.0
+	# Forced final transition switches the live rack to Track.BOSS.
+	sim_a.tournament_phase = Simulation.TournamentPhase.FINAL
+	sim_a.promote_champion()
+	sim_a.trails[0].grace = 1.0
+	ta.pilot.course = Vector2.from_angle(0.8)
+	ta._physics_process(Simulation.DT)
+	ta._process(Simulation.DT)
+	var final_music: bool = rack.current==MusicRack.Track.BOSS and ta.hud.tournament_title.text=="ФИНАЛ · ЧЕМПИОН АРЕНЫ" and ta.hud.tournament_title.visible and player_gear_ok and ta.hud.tournament_titles[ta.hud.tournament_title_index(sim_a)]==ta.hud.tournament_title and sim_a.edge>Simulation.EDGE and is_equal_approx(sim_a.edge,sim_a.tournament_ring)
+	check(final_music,"v2.6.0a FINAL phase switches music to Track.BOSS and shows the crowned Champion title while all four modules remain visible")
+	# Let the simulation cool down, then verify zero allocations across real tournament physics+draw pairs.
+	Loc.apply("ru")
+	ta.ended = false
+	sim_a.tournament_ring = Simulation.TOURNAMENT_PHASE2_EDGE
+	sim_a.tournament_phase = Simulation.TournamentPhase.FINAL
+	ta.last_tournament_phase = Simulation.TournamentPhase.FINAL
+	sim_a.edge = Simulation.TOURNAMENT_PHASE2_EDGE
+	# Steady FINAL with a protected player and champion exercises HUD, readout, gear paint and eliminations.
+	for warm: int in 120:
+		sim_a.trails[0].grace = 1.0
+		if sim_a.arena_champion>=0:
+			sim_a.trails[sim_a.arena_champion].grace = 1.0
+		if warm==60:
+			for b: int in range(1,sim_a.actors):
+				if sim_a.is_active(b) and b!=sim_a.arena_champion:
+					sim_a.trails[b].hit = true
+					break
+		ta.pilot.course = Vector2.from_angle(warm*0.021)
+		ta._physics_process(Simulation.DT)
+		ta._process(Simulation.DT)
+	var mem: int = OS.get_static_memory_usage()
+	var objects: int = int(Performance.get_monitor(Performance.OBJECT_COUNT))
+	var drift: int = 0
+	var start_tick: int = sim_a.tick
+	var alive_before: int = sim_a.alive
+	var saw_elimination := false
+	for i: int in 1200:
+		sim_a.trails[0].grace = 1.0
+		if sim_a.arena_champion>=0 and sim_a.is_active(sim_a.arena_champion):
+			sim_a.trails[sim_a.arena_champion].grace = 1.0
+		if i==40:
+			for b: int in range(1,sim_a.actors):
+				if sim_a.is_active(b) and b!=sim_a.arena_champion:
+					sim_a.trails[b].hit = true
+					break
+		ta.pilot.course = Vector2.from_angle(i*0.02)
+		ta._physics_process(Simulation.DT)
+		ta._process(Simulation.DT)
+		saw_elimination = saw_elimination or sim_a.alive<alive_before
+		drift = maxi(drift,absi(OS.get_static_memory_usage()-mem))
+	var tr_net: int = OS.get_static_memory_usage()-mem
+	var tr_objects: int = int(Performance.get_monitor(Performance.OBJECT_COUNT))-objects
+	print("v2.6.0a TOURNAMENT FRAME samples=1200 net_bytes=",tr_net," max_abs_drift_bytes=",drift," objects=",tr_objects," tick_delta=",sim_a.tick-start_tick," alive=",alive_before,"->",sim_a.alive," ended=",ta.ended)
+	check(drift==0 and tr_net==0 and tr_objects==0 and sim_a.tick>start_tick and sim_a.alive==2 and is_equal_approx(sim_a.edge,Simulation.TOURNAMENT_FINAL_EDGE) and not ta.ended,"v2.6.0a live RU tournament keeps zero bytes and zero objects drift across 1200 physics+draw frames while the shrinking FINAL reaches its limit and the live counter holds at two survivors")
+	ta.free()
+	rack.free()
+	await process_frame
+	clear_dir(story_dir)
+
+	# --- RPG: multicolour atlas, schematic geometry, upgrade arrows, drag/drop and click routing ---
+	var art_img: Image = preload("res://assets/arena/gear.svg").get_image()
+	var art_ok: bool = art_img!=null and art_img.get_size()==Vector2i(1152,96) and svg_check()
+	var frame_count := 0
+	var frame_colors := 0
+	for frame: int in 12:
+		var bins := {}
+		var hues := {}
+		var high_luma := 0.0
+		var bright_pixels := 0
+		for yy: int in range(1,95,2):
+			for xx: int in range(frame*96+1,frame*96+95,2):
+				var pc: Color = art_img.get_pixel(xx,yy)
+				if pc.a<0.5:
+					continue
+				bins[Vector3i(int(pc.r*7.99),int(pc.g*7.99),int(pc.b*7.99))] = true
+				if pc.s>0.28 and pc.v>0.28:
+					hues[int(pc.h*11.99)] = true
+				high_luma = maxf(high_luma,pc.get_luminance())
+				if pc.get_luminance()>0.35:
+					bright_pixels += 1
+		frame_count += 1
+		if bins.size()>=24 and hues.size()>=2 and high_luma>0.88 and bright_pixels>100:
+			frame_colors += 1
+	var svg_src := FileAccess.get_file_as_string("res://assets/arena/gear.svg")
+	var art_frames_ok: bool = svg_src.count("stroke-width=")>30 and svg_src.contains("url(#fang)") and svg_src.contains("url(#cryo)") and svg_src.contains("url(#bladeGrad)") and svg_src.contains("url(#carbonShell)") and svg_src.contains("url(#emeraldDome)") and svg_src.contains("url(#violetShield)") and svg_src.contains("url(#flameBody)") and svg_src.contains("url(#bladeCyan)") and svg_src.contains("url(#novaCore)") and svg_src.contains("url(#greedGold)") and svg_src.contains("url(#magnet)") and svg_src.contains("url(#heartGrad)")
+	check(art_ok and frame_count==12 and frame_colors==12 and art_frames_ok,"v2.6.0a gear atlas is 1152x96 with 12 vivid multicolour native-material icons, all passing svg_check with dark outlines and glints")
+
+	var hm_dir := fixture_dir.path_join("v260_hangar")
+	clear_dir(hm_dir)
+	DirAccess.make_dir_recursive_absolute(hm_dir)
+	var hm_storage := SaveManager.new(hm_dir)
+	v260_fill_rich(hm_storage,"ru")
+	var hm: Node2D = load("res://menu.tscn").instantiate()
+	hm.save = SaveManager.new(hm_dir)
+	root.add_child(hm)
+	await process_frame
+	hm.show_screen(hm.Screen.HANGAR)
+	hm.select_item(2)
+	var shape_bounds: Rect2 = hm.SERPENT_RECT
+	var diag_clear: bool = hm.DIAGRAM.encloses(shape_bounds)
+	for j: int in 4:
+		var rj: Rect2 = hm.socket(j)
+		diag_clear = diag_clear and hm.DIAGRAM.encloses(rj) and not rj.intersects(shape_bounds) and hm.DIAGRAM.end.y>rj.end.y
+		for k: int in range(j+1,4):
+			diag_clear = diag_clear and not rj.intersects(hm.socket(k))
+	for anchor: Vector2 in hm.SLOT_ANCHORS:
+		diag_clear = diag_clear and hm.DIAGRAM.has_point(anchor)
+		for j: int in 4:
+			diag_clear = diag_clear and not hm.socket(j).has_point(anchor)
+	var colors_ok: bool = GearCatalog.SLOT_COLORS==[Color("ff6b57"),Color("53b8ff"),Color("4cff91"),Color("ffcf4a")]
+	var positions_ok: bool = hm.socket(0).get_center().x>hm.socket(1).get_center().x and hm.socket(2).get_center().y>hm.socket(1).get_center().y and hm.socket(3).get_center().x>hm.socket(2).get_center().x
+	var workshop_src := FileAccess.get_file_as_string("res://src/workshop.gd")
+	var sprite_owner_ok: bool = hm.serpent_sprite!=null and hm.serpent_sprite.texture==hm.SERPENT_TEXTURE and hm.SERPENT_TEXTURE.resource_path.ends_with("assets/ui/hangar_dino.webp") and hm.SERPENT_TEXTURE.get_size()==Vector2(640,415)
+	var procedural_removed: bool = not workshop_src.contains("SKULL_POINTS") and not workshop_src.contains("JAW_POINTS") and not workshop_src.contains("func build_serpent") and not workshop_src.contains("func draw_serpent") and not workshop_src.contains("func draw_serpent_body") and not workshop_src.contains("func draw_head") and not workshop_src.contains("func draw_armor_plate") and not workshop_src.contains("func draw_crest_fin")
+	check(diag_clear and colors_ok and positions_ok and sprite_owner_ok and procedural_removed and hm.selected_slot()==0 and workshop_src.contains("func _draw_callouts(") and workshop_src.contains("serpent_sprite.texture = SERPENT_TEXTURE") and workshop_src.contains("arsenal_overlay.z_index = 2") and workshop_src.contains("draw_texture_rect(gear_texture(int(item.id))") and not workshop_src.contains("icon(GEAR"),"v2.7.0 final Arsenal keeps the imported 640x415 artistic serpent between four slots and replaces every equipment glyph with its illustrated WebP texture; overlay stays above the sprite")
+	var label_states: bool = hm.equip_action_text(hm.save.data,0)=="СНЯТЬ" and hm.equip_action_text(hm.save.data,2)=="ЗАМЕНИТЬ: НОС" and hm.equip_action_text(hm.save.data,4)=="ЗАМЕНИТЬ: БРОНЯ"
+	var test_d: Dictionary = hm.save.blank()
+	test_d.inventory = [{"id":1,"rarity":0,"level":2},{"id":1,"rarity":0,"level":3},{"id":1,"rarity":0,"level":1},{"id":1,"rarity":1,"level":1},{"id":1,"rarity":0,"level":2},{"id":0,"rarity":0,"level":5}]
+	test_d.equipped = [0,-1,-1,-1]
+	var arrow_logic: bool = not GearCatalog.stronger(test_d,0) and GearCatalog.stronger(test_d,1) and not GearCatalog.stronger(test_d,2) and GearCatalog.stronger(test_d,3) and not GearCatalog.stronger(test_d,4) and not GearCatalog.stronger(test_d,5)
+	test_d.equipped = [-1,-1,-1,-1]
+	arrow_logic = arrow_logic and GearCatalog.stronger(test_d,0) and GearCatalog.stronger(test_d,1) and GearCatalog.stronger(test_d,5)
+	test_d.equipped = [0,-1,-1,-1]
+	var no_arrow_for_wearer: bool = not GearCatalog.stronger(test_d,0)
+	check(label_states and no_arrow_for_wearer and arrow_logic and workshop_src.contains("if G.stronger(d,k):") and workshop_src.contains('line("▲"') and workshop_src.contains('Color("74ffae")'),"v2.6.0a equip action names the slot (EQUIP/REPLACE/UNEQUIP) and green ▲ shows only for a strictly stronger item or an empty slot, never on the worn item")
+	# The inventory cell carries type strip, native icon, level, ✓ and rarity rank/stars.
+	var cell_model: bool = workshop_src.contains("panel(Rect2(x+7,y+7,77,23),slot_color,slot_color,10,false)") and workshop_src.contains('line(G.TYPE[slot]') and workshop_src.contains("if equipped:") and workshop_src.contains('line("✓"') and workshop_src.contains('line("★".repeat(int(item.rarity)+1)')
+	var cell_braces_off: bool = workshop_src.contains("panel(r.grow(3.0),Color(rarity,glow),Color(rarity,0.74 if chosen else 0.30),17,false)") and workshop_src.contains("panel(r,INK.lerp(rarity,0.20 if chosen else 0.075),rarity,14,false)") and workshop_src.contains("draw_circle(Vector2(x+150,y+59),10.5,Color(\"0d3327\"))") and workshop_src.contains("draw_arc(Vector2(x+150,y+59),10.0") and workshop_src.contains('line("✓",x+140,y+66,20,20,Color("62ff9c"))')
+	var metric_font: Font = ThemeDB.fallback_font
+	var level_px: int = 20
+	var measured_gap: float = (hm.cell(0).position.x+150.0-10.5)-(hm.cell(0).position.x+91.0+metric_font.get_string_size(Loc.t("Ур.")+str(int(hm.save.data.inventory[0].level)),HORIZONTAL_ALIGNMENT_LEFT,-1,level_px).x)
+	cell_braces_off = cell_braces_off and measured_gap>=5.0 and measured_gap<=6.0 and hm.cell(0).position.x+150.0+10.5<=hm.cell(0).end.x
+	check(cell_model and cell_braces_off and workshop_src.contains("panel(r.grow(3.0),Color(rarity,glow)") and workshop_src.contains("CELL_ART_SIZE"),"v2.7.0 each bag cell renders a type pill, illustrated RGBA gear WebP on its left rail, level, equipped ✓, rarity frame/glow, rank name and stars; braces are disabled on both frames and plaque, and the measured RU level-to-equipped gap is %.1f px (required 5–6)" % measured_gap)
+	# Real mouse path: wrong slot refuses, correct slot equips and saves.
+	var wrong_p: Vector2 = hm.cell(4).get_center()
+	var wrong_slot_p: Vector2 = hm.socket(0).get_center()
+	hm._input(v260_mouse(v260_pointer(hm,wrong_p),true))
+	var mouse_pending: bool = hm.drag_index==4 and not hm.drag_active
+	hm._input(v260_mouse(v260_pointer(hm,(wrong_p+wrong_slot_p)*0.5),false))
+	# release without drag is just a click: re-arm for an actual held-button drag
+	hm._input(v260_mouse(v260_pointer(hm,wrong_p),true))
+	var motion := InputEventMouseMotion.new()
+	motion.position = v260_pointer(hm,wrong_slot_p)
+	hm._input(motion)
+	var wrong_hover: bool = hm.drag_active and hm.hover_slot==0 and hm.drag_index==4
+	hm._input(v260_mouse(v260_pointer(hm,wrong_slot_p),false))
+	var refused: bool = wrong_hover and hm.drag_index==-1 and int(hm.save.data.equipped[1])==3 and not hm.notice.is_empty() and hm.sound.last_cue==ArenaPowers.Sound.UI
+	hm._input(v260_mouse(v260_pointer(hm,wrong_p),true))
+	var good_motion := InputEventMouseMotion.new()
+	good_motion.position = v260_pointer(hm,hm.socket(1).get_center())
+	hm._input(good_motion)
+	var mouse_ghost: bool = hm.drag_active and hm.drag_pos==hm.socket(1).get_center() and hm.hover_slot==1
+	hm._input(v260_mouse(v260_pointer(hm,hm.socket(1).get_center()),false))
+	var mouse_equipped: bool = mouse_pending and refused and mouse_ghost and hm.drag_index==-1 and int(hm.save.data.equipped[1])==4 and hm.sound.last_cue==ArenaPowers.Sound.EGG and not hm.save.failed
+	# Real touch path: wrong drop refused, valid touch drop replaces the worn Nose and persists.
+	var nose_p: Vector2 = hm.cell(2).get_center()
+	hm._input(v260_touch(v260_pointer(hm,nose_p),true,0))
+	var touch_pending: bool = hm.drag_index==2 and not hm.drag_active
+	hm._input(v260_drag(v260_pointer(hm,hm.socket(1).get_center()),0))
+	var touch_wrong_hover: bool = hm.drag_active and hm.hover_slot==1
+	hm._input(v260_touch(v260_pointer(hm,hm.socket(1).get_center()),false,0))
+	var touch_refused: bool = touch_pending and touch_wrong_hover and hm.drag_index==-1 and int(hm.save.data.equipped[0])==0 and hm.sound.last_cue==ArenaPowers.Sound.UI
+	hm._input(v260_touch(v260_pointer(hm,nose_p),true,0))
+	hm._input(v260_drag(v260_pointer(hm,hm.socket(0).get_center()),0))
+	var touch_ghost: bool = hm.drag_active and hm.hover_slot==0 and hm.drag_pos==hm.socket(0).get_center()
+	hm._input(v260_touch(v260_pointer(hm,hm.socket(0).get_center()),false,0))
+	var persisted_gear := SaveManager.new(hm_dir)
+	persisted_gear.restore()
+	var touch_equipped: bool = touch_refused and touch_ghost and hm.drag_index==-1 and int(hm.save.data.equipped[0])==2 and hm.sound.last_cue==ArenaPowers.Sound.EGG and persisted_gear.data.equipped==[2,4,5,7]
+	check(mouse_equipped and touch_equipped,"v2.6.0a drag-and-drop works through real mouse and touch events: icon follows pointer, valid target slot highlights, wrong slot refuses with UI cue, valid drop equips with EGG cue and saves")
+	# Click on a filled slot picks the worn item; an empty slot picks the first matching bag item.
+	hm.press(hm.socket(1).get_center())
+	var filled_click: bool = hm.selected==4
+	hm.save.data.equipped[2] = -1
+	hm.select_item(7)
+	hm.press(hm.socket(2).get_center())
+	var empty_click: bool = hm.selected==5 and hm.drag_index==-1
+	check(filled_click and empty_click,"v2.6.0a clicking a filled snake slot selects its worn module, while an empty slot selects the first suitable inventory item")
+	hm.save.data.equipped[2] = 5
+	hm.free()
+	await process_frame
+	clear_dir(hm_dir)
+
+	# --- Rewards tabs, smart landing and unified badges ---
+	Loc.apply("ru")
+	var rw_dir := fixture_dir.path_join("v260_reward_ui")
+	clear_dir(rw_dir)
+	var rw_storage := v250_seed(rw_dir,"ru",true)
+	var rw: Node2D = load("res://menu.tscn").instantiate()
+	rw.save = rw_storage
+	root.add_child(rw)
+	await process_frame
+	var rd: Dictionary = rw.save.data
+	for i: int in 7:
+		rd.stage_stars[i] = 3
+	rd.trophies = 0
+	rd.claimed_star_chests = 0
+	rd.claimed_trophy_rewards = 0
+	var counters_ok: bool = rw.star_available()==2 and rw.trophy_available()==0 and rw.available()==2 and rw.reward_badge_text(true)=="2" and rw.reward_badge_text(false)=="" and rw.dashboard_badge_text(0)=="" and rw.dashboard_badge_text(2)=="2"
+	rw.show_screen(rw.Screen.HOME)
+	rw.press(rw.REWARDS.get_center())
+	var smart_stars: bool = rw.screen==rw.Screen.STARS
+	rw.press(rw.REWARD_TABS[0].get_center())
+	var tab_click: bool = rw.screen==rw.Screen.TROPHIES
+	rw.press(rw.REWARD_TABS[1].get_center())
+	tab_click = tab_click and rw.screen==rw.Screen.STARS
+	check(counters_ok and smart_stars and tab_click,"v2.6.0a trophy_available()/star_available() count separately, sum to available(), and Home РЕWARDS opens Star Chests directly when only star prizes are ready; both upper tabs switch screens")
+	var claimed_star: bool = rw.claim(true,0) and rw.claim(true,1) and rw.star_available()==0 and rw.available()==0
+	rw.prize = false
+	rd.stage_stars.fill(0)
+	rd.trophies = 300
+	var only_trophies: bool = rw.trophy_available()==2 and rw.star_available()==0 and rw.available()==2 and rw.reward_badge_text(false)=="2" and rw.reward_badge_text(true)=="" and rw.dashboard_badge_text(0)=="2" and rw.dashboard_badge_text(2)==""
+	rw.show_screen(rw.Screen.HOME)
+	rw.press(rw.REWARDS.get_center())
+	var smart_trophies: bool = rw.screen==rw.Screen.TROPHIES
+	var claimed_trophy: bool = rw.claim(false,1) and rw.claim(false,2) and rw.trophy_available()==0 and rw.available()==0
+	rw.prize = false
+	for i: int in 7:
+		rd.stage_stars[i] = 3
+	rd.trophies = 300
+	rd.claimed_star_chests = 0
+	rd.claimed_trophy_rewards = 0
+	var both: bool = rw.trophy_available()==2 and rw.star_available()==2 and rw.available()==4 and rw.dashboard_badge_text(0)=="2" and rw.dashboard_badge_text(2)=="2" and rw.reward_badge_text(false)=="2" and rw.reward_badge_text(true)=="2"
+	rw.show_screen(rw.Screen.HOME)
+	rw.press(rw.REWARDS.get_center())
+	var default_trophy: bool = rw.screen==rw.Screen.TROPHIES
+	check(only_trophies and smart_trophies and claimed_trophy and claimed_star and both and default_trophy,"v2.6.0a with only cup rewards ready the same Home button opens Cup Road; claiming updates both counters, and both-ready opens Cup Road by default")
+	var geometry_ok := true
+	for r: Rect2 in [rw.TOP[0],rw.TOP[2],rw.REWARDS,rw.HANGAR,rw.BASE,rw.SHOP]:
+		var c: Vector2 = rw.badge_center(r)
+		var circle := Rect2(c-Vector2.ONE*rw.BADGE_RADIUS,Vector2.ONE*rw.BADGE_RADIUS*2.0)
+		geometry_ok = geometry_ok and r.encloses(circle)
+	var meta_src := FileAccess.get_file_as_string("res://src/meta_screen.gd")
+	var menu_src := FileAccess.get_file_as_string("res://src/menu.gd")
+	geometry_ok = geometry_ok and rw.BADGE_RADIUS==19.0 and rw.REWARD_TABS.size()==2 and not rw.REWARD_TABS[0].intersects(rw.REWARD_TABS[1]) and rw.REWARD_TABS[1].end.x<950.0 and rw.TOP[0].encloses(Rect2(rw.badge_center(rw.TOP[0])-Vector2.ONE*rw.BADGE_RADIUS,Vector2.ONE*rw.BADGE_RADIUS*2.0))
+	geometry_ok = geometry_ok and meta_src.contains('Color("ed3654")') and meta_src.contains('"ДОРОГА КУБКОВ"') and meta_src.contains('"ЗВЁЗДНЫЕ СУНДУКИ"') and not meta_src.contains("button(OTHER,") and menu_src.contains("badge_button(REWARDS,") and menu_src.contains("dashboard_badge_text(0)") and menu_src.contains("dashboard_badge_text(2)") and rw.badge_button!=null
+	check(geometry_ok,"v2.6.0a reward tabs and count badges use one red circular style, sit fully inside their tiles/buttons without covering labels, and the old lower switch button is gone")
+	rw.free()
+	await process_frame
+	clear_dir(rw_dir)
+
+	# --- RU/EN new strings, native EN runtime screens ---
+	Loc.locale_override = "en"
+	Loc.apply("en")
+	var new_keys: Array[String] = [
+		"КВАНТОВЫЙ ТУРНИР · РАЗГОН","ОСТАЛОСЬ:","КВАНТОВЫЙ ТУРНИР · %s","ОТСЕВ · АРЕНА СЖИМАЕТСЯ","ФИНАЛ · ЧЕМПИОН АРЕНЫ: %s","ФИНАЛ · ЧЕМПИОН АРЕНЫ","ПОБЕДА! ЧЕМПИОН АРЕНЫ — ТЫ!","ТУРНИР ЗАВЕРШЁН","ЧЕМПИОН АРЕНЫ!","КВАНТОВЫЙ ТУРНИР · ПОБЕДА","Серия побед: %d","Побед на Арене всего: ","БОНУС: +1 ОБЫЧНЫЙ КЛЮЧ ЗА 3 ПОБЕДЫ ПОДРЯД!","До бонусного Обычного ключа побед: %d","+%d монет      +%d кубков      +%d XP","Серия побед сброшена: 0","Осталось соперников: %d   •   Побед на Арене всего: %d","Только последний выживший получает титул Чемпиона Арены.","Монеты +%d   •   Опыт +%d XP","ДОРОГА КУБКОВ","Звёзды: %d / 90   •   Готово звёздных наград: %d","Кубки: %d   •   Готово наград Дороги кубков: %d","СХЕМА ДИНО-ЗМЕЯ","ПЕРЕТАЩИ НА СЛОТ","Выбрать из сумки","СУМКА МАСТЕРА","КЛИК — ВЫБРАТЬ · ПЕРЕТАЩИ НА СЛОТ ЗМЕЯ","Нажми или перетащи модуль на слот змея","ЗАМЕНИТЬ: %s","НАДЕТЬ: %s","Этот модуль не подходит к этому слоту."
+	]
+	var new_text_ok := true
+	for key: String in new_keys:
+		var translated: String = Loc.t(key)
+		if translated==key or Loc.has_cyrillic(translated) or Loc.has_px(translated) or translated.is_empty():
+			new_text_ok = false
+	var formatted_new: Array[String] = [
+		Loc.tf("КВАНТОВЫЙ ТУРНИР · %s",[Loc.t(Mission.BIOME[4])]),Loc.tf("ФИНАЛ · ЧЕМПИОН АРЕНЫ: %s",[Loc.t(ArenaPowers.NAMES[3])]),Loc.tf("Серия побед: %d",[3]),Loc.tf("До бонусного Обычного ключа побед: %d",[1]),Loc.tf("+%d монет      +%d кубков      +%d XP",[80,35,120]),Loc.tf("Осталось соперников: %d   •   Побед на Арене всего: %d",[4,7]),Loc.tf("Монеты +%d   •   Опыт +%d XP",[80,120]),Loc.tf("Звёзды: %d / 90   •   Готово звёздных наград: %d",[21,2]),Loc.tf("Кубки: %d   •   Готово наград Дороги кубков: %d",[300,2]),Loc.tf("ЗАМЕНИТЬ: %s",[Loc.t(GearCatalog.TYPE[1])]),Loc.tf("НАДЕТЬ: %s",[Loc.t(GearCatalog.TYPE[0])]),Loc.t("Побед на Арене всего: ")+"7",Loc.tf("КВАНТОВЫЙ ТУРНИР · %s",[Loc.t(Mission.BIOME[0])]),Loc.tf("ФИНАЛ · ЧЕМПИОН АРЕНЫ: %s",[Loc.t(ArenaPowers.NAMES[0])])
+	]
+	for text_value: String in formatted_new:
+		if Loc.has_cyrillic(text_value) or Loc.has_px(text_value) or text_value.is_empty():
+			new_text_ok = false
+	new_text_ok = new_text_ok and Loc.t("ОСТАЛОСЬ:")=="ALIVE:" and Loc.t("ЧЕМПИОН АРЕНЫ!")=="ARENA CHAMPION!" and Loc.t("ДОРОГА КУБКОВ")=="CUP ROAD" and Loc.t("БОНУС: +1 ОБЫЧНЫЙ КЛЮЧ ЗА 3 ПОБЕДЫ ПОДРЯД!").contains("COMMON KEY")
+	check(new_text_ok,"v2.6.0a all new tournament, rewards and workshop strings and formatted output are fully English with no Cyrillic and no px")
+
+	var en_dir := fixture_dir.path_join("v260_en_runtime")
+	clear_dir(en_dir)
+	DirAccess.make_dir_recursive_absolute(en_dir)
+	var en_storage := SaveManager.new(en_dir)
+	v260_fill_rich(en_storage,"en")
+	en_storage.data.stats.runs = 1
+	en_storage.save()
+	var em: Node2D = load("res://menu.tscn").instantiate()
+	em.save = SaveManager.new(en_dir)
+	root.add_child(em)
+	await process_frame
+	em.show_screen(em.Screen.HANGAR)
+	em.select_item(2)
+	var en_labels := true
+	var en_action_samples: Array[String] = [em.equip_action_text(em.save.data,0),em.equip_action_text(em.save.data,2),em.equip_action_text(em.save.data,4),Loc.t("Этот модуль не подходит к этому слоту."),Loc.t("Свободно"),Loc.t("Выбрать из сумки"),Loc.t("Ур."),Loc.t("СНЯТЬ")]
+	for sample: String in en_action_samples:
+		en_labels = en_labels and not Loc.has_cyrillic(sample) and not Loc.has_px(sample)
+	en_labels = en_labels and em.equip_action_text(em.save.data,0)=="UNEQUIP" and em.equip_action_text(em.save.data,2)=="REPLACE: SNOUT" and em.equip_action_text(em.save.data,4)=="REPLACE: ARMOR"
+	em.save.data.equipped[0] = -1
+	en_labels = en_labels and em.equip_action_text(em.save.data,2)=="EQUIP: SNOUT"
+	em.save.data.equipped[0] = 0
+	check(en_labels,"v2.6.0a English Arsenal actions read UNEQUIP / REPLACE: SNOUT / EQUIP: SNOUT / REPLACE: ARMOR and all visible hints and refusal text are Latin-only without px")
+	em.show_screen(em.Screen.HOME)
+	em.play(-1)
+	await process_frame
+	var en_arena: Node2D = em.arena
+	var en_hud_ok: bool = Loc.active_lang=="en" and en_arena!=null and en_arena.hud.tournament_title.text=="QUANTUM TOURNAMENT · RUSH" and en_arena.hud.tournament_banner.text=="QUANTUM TOURNAMENT · Lava Canyon" and en_arena.hud.tournament_alive_title.text=="ALIVE:" and en_arena.hud.tournament_alive_suffix.text=="/ 15" and not Loc.has_cyrillic(en_arena.hud.tournament_title_for(en_arena.sim)) and not Loc.has_px(en_arena.hud.tournament_banner.text)
+	for heading: Label in en_arena.hud.tournament_titles:
+		en_hud_ok = en_hud_ok and not Loc.has_cyrillic(heading.text) and not Loc.has_px(heading.text) and not heading.text.is_empty()
+	en_hud_ok = en_hud_ok and en_arena.hud.tournament_title_for(en_arena.sim)=="QUANTUM TOURNAMENT · RUSH" and en_arena.hud.tournament_titles[en_arena.hud.tournament_title_index(en_arena.sim)].text=="QUANTUM TOURNAMENT · RUSH" and en_arena.music.current==MusicRack.Track.LAVA and en_arena.music.track_stream(MusicRack.Track.LAVA)!=null
+	check(en_hud_ok,"v2.6.0a English tournament scene shows QUANTUM TOURNAMENT · Lava Canyon, ALIVE: / 15 and five prebuilt Latin-only phase headings without Cyrillic or px")
+	em.home()
+	await process_frame
+	em.free()
+	await process_frame
+	clear_dir(en_dir)
+	Loc.locale_override = original_override
+	Loc.apply("ru")
+
+func fx_items(sim: Simulation) -> Array:
+	var out: Array = []
+	for j: int in sim.fx_count:
+		var index: int = (sim.fx_head+j)%ArenaPowers.FX_QUEUE_CAP
+		out.append([int(sim.fx_kind[index]),sim.fx_pos[index]])
+	return out
+
+func v260b_float_producers() -> void:
+	var p := Simulation.CENTER
+	# 0. Tail cut by the player in a real resolve().
+	var s := Simulation.new(2620,0,1,0)
+	s.actors = 2
+	var a := s.trails[0]
+	var b := s.trails[1]
+	a.mass = Trail.THRESHOLD[2]
+	a.grace = 0
+	b.reset(p+Vector2.RIGHT*200,0,16)
+	b.mass = 40
+	b.grace = 0
+	var cut_at: Vector2 = b.body[0]
+	s.hulls.clear()
+	s.hulls.insert(Trail.CAP+9,p)
+	s.fx_clear()
+	s.resolve()
+	var e: Array = fx_items(s)
+	check(s.tail_cuts==1 and e.size()==1 and int(e[0][0])==ArenaPowers.FloatText.TAIL_CUT and e[0][1]==cut_at,"v2.6.0b producer tail cut: resolve() -> cut_drop writes TAIL_CUT at the bitten tail")
+	# 1. Head-on chomp.
+	var hs := duel(2621,3,2)
+	hs.fx_clear()
+	hs.hulls.clear()
+	hs.hulls.insert(Trail.CAP+0,p)
+	hs.resolve()
+	e = fx_items(hs)
+	check(hs.head_eats==1 and e.size()==1 and int(e[0][0])==ArenaPowers.FloatText.HEAD_EAT and e[0][1]==p,"v2.6.0b producer head eat: resolve() writes CHOMP at the collision point")
+	# 2. Quantum ring capture.
+	var rs := Simulation.new(2622,0,2,0)
+	rs.actors = 2
+	a = rs.trails[0]
+	b = rs.trails[1]
+	a.mass = Trail.THRESHOLD[3]
+	b.reset(p,0,12)
+	b.grace = 0
+	for j: int in 19:
+		a.body[j] = p+Vector2.from_angle(PI*j/12.0)*110
+	a.count = 13
+	rs.hulls.clear()
+	rs.resolve()
+	rs.fx_clear()
+	a.count = 19
+	rs.resolve()
+	e = fx_items(rs)
+	check(rs.encircles==1 and e.size()==1 and int(e[0][0])==ArenaPowers.FloatText.RING and e[0][1]==p,"v2.6.0b producer ring: capture() writes the RING text at the encircled bot")
+	# 3. Armor hit on both guardian (stage 4) and boss (stage 5).
+	var armor_ok := true
+	for cfg: Array in [[2623,1,4],[2624,0,5]]:
+		var ms := Simulation.new(cfg[0],0,cfg[1],cfg[2])
+		var m: Mission = ms.mission
+		m.enter_boss(ms)
+		ms.fx_clear()
+		var before: int = m.armor
+		var boss_at: Vector2 = m.boss
+		var hit: bool = m.damage(ms,Mission.TARGET)
+		var me: Array = fx_items(ms)
+		armor_ok = armor_ok and hit and m.armor==before-1 and me.size()==1 and int(me[0][0])==ArenaPowers.FloatText.ARMOR_HIT and me[0][1]==boss_at
+	check(armor_ok,"v2.6.0b producer armor: Mission.damage() for both Guardian and Boss writes −1 ARMOR at the boss position")
+	# 4. Barrier crystal shattered by the player.
+	var bs := Simulation.new(2625,0,0,0)
+	var kbar: int = -1
+	for i: int in bs.obs_count:
+		if bs.obs_kind[i]==5:
+			kbar = i
+			break
+	bs.fx_clear()
+	var bar_at: Vector2 = bs.obs_pos[kbar]
+	bs.mega_ticks = 5
+	bs.trails[0].body[0] = bar_at
+	bs.collide_obstacle(bs.trails[0],true)
+	e = fx_items(bs)
+	check(kbar>=0 and bs.obs_alive[kbar]==0 and e.size()==1 and int(e[0][0])==ArenaPowers.FloatText.BARRIER and e[0][1]==bar_at,"v2.6.0b producer barrier: breaking a barrier crystal writes SHATTER at the barrier")
+	# 5. Turret destroyed by Mega power.
+	var ts := Simulation.new(2626,0,4,3)
+	var tm: Mission = ts.mission
+	var tur_at: Vector2 = tm.turret_pos[0]
+	ts.fx_clear()
+	ts.mega_ticks = 5
+	ts.trails[0].grace = 0
+	ts.trails[0].body[0] = tur_at
+	tm.turrets(ts)
+	e = fx_items(ts)
+	check(tm.turret_count>0 and tm.turret_state[0]==0 and e.size()==1 and int(e[0][0])==ArenaPowers.FloatText.TURRET and e[0][1]==tur_at,"v2.6.0b producer turret: Mission.turrets() writes TURRET DOWN at the destroyed turret")
+	# 6. Courier intercepted.
+	var cs := Simulation.new(2627,500,-1,2)
+	cs.trails[0].reset(p,0,15)
+	cs.rebuild_hulls()
+	cs.courier_pos = p
+	cs.courier_vel = Vector2.RIGHT*310.0
+	cs.courier_ticks = 718
+	cs.fx_clear()
+	cs.advance_courier()
+	e = fx_items(cs)
+	check(cs.courier_ticks==0 and cs.battle_money==25 and e.size()==1 and int(e[0][0])==ArenaPowers.FloatText.COURIER and e[0][1]==cs.courier_pos,"v2.6.0b producer courier: advance_courier() writes COURIER +25 at the intercepted drone")
+	# 7. Treasure egg opened.
+	var es := Simulation.new(2628,500,-1,2)
+	es.start_event(ArenaPowers.Event.EGG)
+	es.event_pos = es.trails[0].body[0]
+	es.egg_progress = 149
+	es.fx_clear()
+	es.events(false)
+	e = fx_items(es)
+	check(es.eggs==1 and es.treasure_ticks==108 and e.size()==1 and int(e[0][0])==ArenaPowers.FloatText.TREASURE and e[0][1]==es.event_pos,"v2.6.0b producer treasure: opening the egg in events() writes TREASURE at the egg")
+	# 8. Level up during a real step.
+	var ls := Simulation.new(2629,500,-1,5)
+	ls.actors = 1
+	ls.rebuild_hulls()
+	var la: Trail = ls.trails[0]
+	la.mass = 64
+	ls.crystal.put(la.body[0])
+	ls.fx_clear()
+	ls.sound_mask = 0
+	ls.step(Vector2.RIGHT,false)
+	e = fx_items(ls)
+	var level_fx: bool = false
+	for item: Array in e:
+		if int(item[0])==ArenaPowers.FloatText.LEVEL_UP and item[1]==la.body[0]:
+			level_fx = true
+	check(la.level==2 and level_fx and (ls.sound_mask&(1<<ArenaPowers.Sound.LEVEL_UP))!=0,"v2.6.0b producer level up: step() writes LEVEL UP at the hero after real growth")
+	# 9. Tournament elimination only when the player is credited with the kill.
+	var ts2 := Simulation.new(2630,500,-1,5,null,false,true,2)
+	var hero: Trail = ts2.trails[0]
+	hero.grace = 5.0
+	ts2.trails[1].hit = true
+	ts2.resolve()
+	ts2.fx_clear()
+	hero.grace = 5.0
+	ts2.tick = Simulation.TOURNAMENT_RUSH_TICKS
+	ts2.tournament_update()
+	var victim_at: Vector2 = ts2.trails[1].body[0]
+	ts2.deck.kills[1] = 1
+	ts2.resolve()
+	e = fx_items(ts2)
+	var elim_fx: bool = false
+	for item: Array in e:
+		if int(item[0])==ArenaPowers.FloatText.ELIMINATED and item[1]==victim_at:
+			elim_fx = true
+	var first_elim: bool = ts2.tournament_phase==Simulation.TournamentPhase.ELIMINATION and ts2.eliminated[1]==1 and ts2.alive==14 and elim_fx
+	ts2.fx_clear()
+	ts2.trails[2].hit = true
+	ts2.resolve()
+	var stray: bool = false
+	for item: Array in fx_items(ts2):
+		if int(item[0])==ArenaPowers.FloatText.ELIMINATED:
+			stray = true
+	check(first_elim and ts2.eliminated[2]==1 and ts2.alive==13 and not stray,"v2.6.0b producer eliminated: tournament CUT writes ELIMINATED only for a bot killed by the player, never for an unattributed elimination")
+
+func v260b_float_checks() -> void:
+	var ru_expected: Array[String] = ["ХВОСТ!","ХРУМ!","КОЛЬЦО ×2!","−1 БРОНЯ!","БАРЬЕР!","ТУРЕЛЬ!","КУРЬЕР! +25","КЛАД!","УРОВЕНЬ UP!","ВЫБЫЛ!"]
+	var en_expected: Array[String] = ["TAIL CUT!","CHOMP!","RING ×2!","−1 ARMOR!","SHATTER!","TURRET DOWN!","COURIER! +25","TREASURE!","LEVEL UP!","ELIMINATED!"]
+	var fa: Node2D = load("res://arena.tscn").instantiate()
+	root.add_child(fa)
+	await process_frame
+	await physics_frame
+	fa.set_physics_process(false)
+	fa.set_process(false)
+	var fx = fa.effects
+	var sim: Simulation = fa.sim
+	var structure: bool = fx.float_labels.size()==16 and ArenaFX.FLOAT_POOL==16 and ArenaFX.FLOAT_SLOT_KIND.size()==16 and fx.float_texts.size()==ArenaPowers.FLOAT_KINDS and fx.float_age.size()==16 and fx.float_origin.size()==16 and fx.float_kind.size()==16 and sim.fx_pos.size()==ArenaPowers.FX_QUEUE_CAP and sim.fx_kind.size()==ArenaPowers.FX_QUEUE_CAP and ArenaPowers.FX_QUEUE_CAP==32 and sim.fx_count==0
+	var label_count: int = 0
+	for child: Node in fx.get_children():
+		if child is Label:
+			label_count += 1
+	structure = structure and label_count==16
+	for i: int in 16:
+		var lbl: Label = fx.float_labels[i]
+		structure = structure and lbl.get_parent()==fx and lbl.text==fx.float_texts[int(fx.float_kind[i])] and lbl.z_index>=3 and lbl.mouse_filter==Control.MOUSE_FILTER_IGNORE and lbl.get_theme_constant("outline_size")>=8 and lbl.get_theme_color("font_outline_color").get_luminance()<0.2
+	for k: int in ru_expected.size():
+		structure = structure and fx.float_texts[k]==ru_expected[k] and not Loc.has_px(fx.float_texts[k]) and not ArenaFX.FLOAT_RU[k].is_empty()
+	check(structure,"v2.6.0b floating text pool: exactly 16 pre-created world-space Labels with thick dark outlines, fixed prelocalized RU tokens and a preallocated 32-slot ring buffer")
+	# Ring mechanics: 40 emits into 32 slots keep only the newest 32 in FIFO order.
+	var rs := Simulation.new(2631,0)
+	rs.fx_clear()
+	for i: int in 40:
+		rs.fx_emit(i%10,Vector2(100+i,200+i))
+	var ring: Array = fx_items(rs)
+	var ring_ok: bool = rs.fx_count==32 and rs.fx_head==8 and ring.size()==32
+	for j: int in 32:
+		var source: int = j+8
+		ring_ok = ring_ok and int(ring[j][0])==source%10 and ring[j][1]==Vector2(100+source,200+source)
+	rs.fx_clear()
+	ring_ok = ring_ok and rs.fx_count==0 and rs.fx_head==0
+	check(ring_ok,"v2.6.0b ring buffer: fixed PackedVector2Array + PackedByteArray + count overwrites only the oldest pending event after 32 and drains to zero")
+	# Feed every kind through the real ring into the pool: spawn pose, colors, text.
+	for i: int in 16:
+		fx.float_age[i] = ArenaFX.FLOAT_LIFE
+		fx.float_labels[i].modulate.a = 0.0
+	sim.fx_clear()
+	for k: int in 10:
+		sim.fx_emit(k,Vector2(500.0+k*110.0,800.0+k*17.0))
+	fx.paint(sim,1.0,0.0)
+	var spawn_ok: bool = sim.fx_count==0
+	for k: int in 10:
+		var at := Vector2(500.0+k*110.0,800.0+k*17.0)
+		var item: Label = fx.float_labels[k]
+		spawn_ok = spawn_ok and int(fx.float_kind[k])==k and item.text==ru_expected[k] and item.modulate.a>=0.999 and is_equal_approx(item.scale.x,0.70) and is_equal_approx(item.scale.y,0.70) and is_equal_approx(item.position.x,at.x-180.0) and is_equal_approx(item.position.y,at.y-70.0) and fx.float_age[k]==0.0 and fx.float_origin[k]==at
+	check(spawn_ok,"v2.6.0b pool spawn: all ten key events leave the ring as their own localized label at the event position, full alpha and 0.70 initial scale")
+	# Pop in the first 0.15 s, smooth rise, fade over 0.85 s, then hidden at alpha zero.
+	var slot0: Label = fx.float_labels[0]
+	var y0: float = slot0.position.y
+	var y_start: float = y0
+	fx.animate_floats(0.075)
+	var mid_scale: float = slot0.scale.x
+	var y_one: float = slot0.position.y
+	var mid_alpha: float = slot0.modulate.a
+	fx.animate_floats(0.075)
+	var at_pop: float = slot0.scale.x
+	var y_two: float = slot0.position.y
+	var alpha_pop: float = slot0.modulate.a
+	fx.animate_floats(0.70)
+	var anim_ok: bool = absf(mid_scale-1.07)<0.002 and mid_alpha>alpha_pop and mid_alpha<1.0 and is_equal_approx(at_pop,1.0) and absf(alpha_pop-0.8235294)<0.002 and y_one<y_start and y_two<y_one and is_equal_approx(fx.float_age[0],ArenaFX.FLOAT_LIFE) and slot0.modulate.a==0.0 and not is_equal_approx(mid_scale,at_pop)
+	check(anim_ok,"v2.6.0b pool animation: soft scale pop peaks inside the first 0.15 s and settles to 1.0, smooth upward rise, alpha fades across 0.85 s and ends exactly at 0.0")
+	# Overflow: three copies of ELIMINATED; when all are live the oldest is overwritten.
+	for i: int in 16:
+		fx.float_age[i] = ArenaFX.FLOAT_LIFE
+		fx.float_labels[i].modulate.a = 0.0
+	var pa := Vector2(1000,500)
+	var pb := Vector2(1100,500)
+	var pc := Vector2(1200,500)
+	var pd := Vector2(1300,600)
+	var sa: int = fx.float_spawn(ArenaPowers.FloatText.ELIMINATED,pa)
+	fx.animate_floats(0.10)
+	var sb: int = fx.float_spawn(ArenaPowers.FloatText.ELIMINATED,pb)
+	fx.animate_floats(0.05)
+	var sc: int = fx.float_spawn(ArenaPowers.FloatText.ELIMINATED,pc)
+	fx.animate_floats(0.05)
+	var sd: int = fx.float_spawn(ArenaPowers.FloatText.ELIMINATED,pd)
+	var oldest_ok: bool = sa==9 and sb==14 and sc==15 and sd==9 and fx.float_labels.size()==16 and fx.float_origin[9]==pd and fx.float_age[9]==0.0 and fx.float_origin[14]==pb and fx.float_origin[15]==pc and fx.float_age[14]>fx.float_age[15] and fx.float_labels[9].text==ru_expected[9]
+	check(oldest_ok,"v2.6.0b pool overflow: with every copy of an event busy the oldest slot is recycled and the three latest positions survive")
+	# More than sixteen events at once: still exactly sixteen Labels, all busy, ring drained.
+	for i: int in 16:
+		fx.float_age[i] = ArenaFX.FLOAT_LIFE
+		fx.float_labels[i].modulate.a = 0.0
+	var children_before: int = fx.get_child_count()
+	sim.fx_clear()
+	for i: int in 30:
+		sim.fx_emit(i%10,Vector2(400.0+(i%10)*31.0,600.0+(i%10)*23.0))
+	fx.paint(sim,1.0,0.0)
+	var active: int = 0
+	for i: int in 16:
+		if fx.float_age[i] < ArenaFX.FLOAT_LIFE:
+			active += 1
+	var overflow_ok: bool = active==16 and fx.float_labels.size()==16 and label_count==16 and fx.get_child_count()==children_before and sim.fx_count==0 and fx.float_origin[9]==Vector2(400.0+9*31.0,600.0+9*23.0) and fx.float_origin[0]==Vector2(400.0,600.0)
+	check(overflow_ok,"v2.6.0b pool capacity: 30 simultaneous events reuse the same sixteen Label nodes, all slots are live, the ring is drained and the oldest copies are replaced without creating any node")
+	# English vocabulary built once in _ready from the catalog.
+	Loc.locale_override = "en"
+	Loc.apply("en")
+	var en_fx := ArenaFX.new()
+	root.add_child(en_fx)
+	var en_ok: bool = en_fx.float_labels.size()==16 and en_fx.float_texts.size()==10
+	for k: int in 10:
+		en_ok = en_ok and en_fx.float_texts[k]==en_expected[k] and not Loc.has_cyrillic(en_fx.float_texts[k]) and not Loc.has_px(en_fx.float_texts[k])
+	for i: int in 16:
+		var en_label: Label = en_fx.float_labels[i]
+		en_ok = en_ok and not Loc.has_cyrillic(en_label.text) and not Loc.has_px(en_label.text) and en_label.text==en_expected[int(en_fx.float_kind[i])]
+	en_fx.free()
+	Loc.locale_override = "ru"
+	Loc.apply("ru")
+	check(en_ok,"v2.6.0b English floating texts: TAIL CUT!, CHOMP!, RING ×2!, −1 ARMOR!, SHATTER!, TURRET DOWN!, COURIER! +25, TREASURE!, LEVEL UP!, ELIMINATED! without Cyrillic or px")
+	# Hard allocation proof: warm battle, then 1200 synchronous physics+draw frames with constant events.
+	for i: int in 16:
+		fx.float_age[i] = ArenaFX.FLOAT_LIFE
+		fx.float_labels[i].modulate.a = 0.0
+	sim.fx_clear()
+	for i: int in 300:
+		sim.fx_emit(i%10,Vector2(900.0+(i%200),400.0+(i%300)))
+		fa._physics_process(Simulation.DT)
+		fa._process(Simulation.DT)
+	var mem: int = OS.get_static_memory_usage()
+	var objects: int = int(Performance.get_monitor(Performance.OBJECT_COUNT))
+	var drift: int = 0
+	var seen_mask: int = 0
+	var max_active: int = 0
+	for i: int in 1200:
+		sim.fx_emit(i%10,Vector2(900.0+(i%200),400.0+(i%300)))
+		if i%3==0:
+			sim.fx_emit((i*7)%10,Vector2(1100.0+(i%100),500.0+(i%200)))
+		if i%17==0:
+			fx.float_spawn(i%10,Vector2(700,500))
+		fa._physics_process(Simulation.DT)
+		fa._process(Simulation.DT)
+		var frame_active: int = 0
+		for j: int in 16:
+			if fx.float_age[j] < ArenaFX.FLOAT_LIFE:
+				seen_mask |= 1<<int(fx.float_kind[j])
+				frame_active += 1
+		max_active = maxi(max_active,frame_active)
+		drift = maxi(drift,absi(OS.get_static_memory_usage()-mem))
+	var net: int = OS.get_static_memory_usage()-mem
+	var object_drift: int = int(Performance.get_monitor(Performance.OBJECT_COUNT))-objects
+	print("FLOAT FRAME samples=1200 max_abs_drift_bytes=",drift," net_bytes=",net," objects=",object_drift," seen_mask=",seen_mask," max_active=",max_active)
+	check(drift==0 and net==0 and object_drift==0 and seen_mask==1023 and max_active>=10 and fx.float_labels.size()==16 and fx.get_child_count()==children_before,"v2.6.0b hard drift: 1200 physics+draw battle frames with constantly spawning floating texts of every kind show strictly 0 bytes and 0 objects drift")
+	fa.free()
+	await process_frame
+	v260b_float_producers()
+
+func v260b_body(code: int, version: String, apk_url: String = "https://cdn.example/app.apk", sha: String = "a".repeat(64)) -> PackedByteArray:
+	var d := {"version":version,"version_code":code,"apk_url":apk_url,"sha256":sha,"notes":"Quiet update fixture"}
+	return JSON.stringify(d).to_utf8_buffer()
+
+func v260b_update_checks() -> void:
+	var up_src := FileAccess.get_file_as_string("res://src/update_manager.gd")
+	var primary := "https://primary.example/version.json"
+	var backup := "https://backup.example/version.json"
+	var app_url := "https://cdn.example/app.apk"
+	var digest := "a".repeat(64)
+	# --- manual chain: primary 404 -> automatic fallback -> newer version ---
+	var u: Node = preload("res://src/update_manager.gd").new()
+	root.add_child(u)
+	var sent: Array = []
+	u.transport = func(url: String, apk: bool) -> int:
+		sent.append([url,apk])
+		return OK
+	var signals: Array = [0]
+	var live_phases: Array[String] = []
+	u.status_changed.connect(func() -> void:
+		signals[0] += 1
+		live_phases.append(u.status))
+	u.store_channel = "github"
+	u.manifest_url = primary
+	u.fallback_manifest_url = backup
+	u.check_now()
+	var started: bool = u.busy and u.calls==1 and sent.size()==1 and sent[0][0]==primary and sent[0][1]==false and u.retries_left==1 and not u.using_fallback
+	u.completed(HTTPRequest.RESULT_SUCCESS,404,PackedStringArray(),PackedByteArray())
+	var switched: bool = u.busy and u.calls==2 and sent.size()==2 and sent[1][0]==backup and sent[1][1]==false and u.using_fallback and u.retries_left==1 and not u.update_available and u.available_version==""
+	u.completed(HTTPRequest.RESULT_SUCCESS,200,PackedStringArray(),v260b_body(22,"2.7.0"))
+	var newer: bool = not u.busy and u.calls==2 and u.update_available and u.available_version=="2.7.0" and u.apk_url==app_url and u.sha==digest and u.status==Loc.t("Доступна версия ")+"2.7.0" and signals[0]==4 and sent.size()==2
+	var phase_trace: bool = live_phases==[Loc.t("Соединение..."),Loc.t("Резервный сервер..."),Loc.t("Разбор манифеста..."),Loc.t("Доступна версия ")+"2.7.0"] and u.phase_text()==Loc.t("Разбор манифеста...") and u.animating() and u.display_status()==Loc.t("Разбор манифеста...")
+	check(u.TIMEOUT==12.0 and u.request.timeout==12.0 and u.request.max_redirects==4 and u.CODE==21 and u.VERSION=="2.6.0" and started and switched and newer and phase_trace,"v2.6.0b updates: 12 s timeout, four redirects, 2.6.0/21; a 404 on primary moves through Connecting -> Backup server -> Reading manifest -> final offer, with live status_changed events")
+	# Release the first updater and its HTTPRequest/HTTPClient timer objects before the next case.
+	u.free()
+	# --- invalid JSON on primary also falls back; current version is quiet and clears the offer ---
+	var u2: Node = preload("res://src/update_manager.gd").new()
+	root.add_child(u2)
+	var sent2: Array = []
+	u2.transport = func(url: String, apk: bool) -> int:
+		sent2.append([url,apk])
+		return OK
+	u2.store_channel = "github"
+	u2.manifest_url = primary
+	u2.fallback_manifest_url = backup
+	u2.check_now()
+	u2.completed(HTTPRequest.RESULT_SUCCESS,200,PackedStringArray(),"<html>not json</html>".to_utf8_buffer())
+	var bad_fallback: bool = u2.busy and u2.calls==2 and sent2.size()==2 and sent2[1][0]==backup and u2.using_fallback and u2.retries_left==1
+	u2.completed(HTTPRequest.RESULT_SUCCESS,200,PackedStringArray(),v260b_body(21,"2.6.0"))
+	check(bad_fallback and not u2.busy and u2.calls==2 and not u2.update_available and u2.available_version=="" and u2.status.contains("последняя") and sent2.size()==2,"v2.6.0b updates: invalid JSON on the primary triggers the fallback mirror, and the current 2.6.0/21 manifest clears update flags and reports the latest version")
+	u2.free()
+	# --- valid current primary is final: no retry, no fallback ---
+	var u3: Node = preload("res://src/update_manager.gd").new()
+	root.add_child(u3)
+	var sent3: Array = []
+	u3.transport = func(url: String, apk: bool) -> int:
+		sent3.append([url,apk])
+		return OK
+	u3.manifest_url = primary
+	u3.fallback_manifest_url = backup
+	u3.check_now()
+	u3.completed(HTTPRequest.RESULT_SUCCESS,200,PackedStringArray(),v260b_body(21,"2.6.0"))
+	check(not u3.busy and u3.calls==1 and sent3.size()==1 and sent3[0][0]==primary and not u3.using_fallback and not u3.update_available and u3.status.contains("последняя"),"v2.6.0b updates: a valid current manifest on the primary finishes on the first request without retry or fallback")
+	u3.free()
+	# --- network timeout: exactly one automatic retry of the same URL, then success ---
+	var u4: Node = preload("res://src/update_manager.gd").new()
+	root.add_child(u4)
+	var sent4: Array = []
+	u4.transport = func(url: String, apk: bool) -> int:
+		sent4.append([url,apk])
+		return OK
+	u4.manifest_url = primary
+	u4.fallback_manifest_url = backup
+	u4.check_now()
+	u4.completed(HTTPRequest.RESULT_TIMEOUT,0,PackedStringArray(),PackedByteArray())
+	var retried: bool = u4.busy and u4.calls==2 and sent4.size()==2 and sent4[0][0]==primary and sent4[1][0]==primary and u4.retries_left==0 and not u4.using_fallback
+	u4.completed(HTTPRequest.RESULT_SUCCESS,200,PackedStringArray(),v260b_body(22,"2.7.0"))
+	check(retried and not u4.busy and u4.calls==2 and sent4.size()==2 and u4.update_available and u4.available_version=="2.7.0" and not u4.using_fallback,"v2.6.0b updates: a timeout retries the same primary URL once automatically (retries_left 1 -> 0) and a successful retry needs no fallback")
+	u4.free()
+	# --- timeout + disconnect exhaust one retry per mirror, then the friendly manual error ---
+	var u5: Node = preload("res://src/update_manager.gd").new()
+	root.add_child(u5)
+	var sent5: Array = []
+	u5.transport = func(url: String, apk: bool) -> int:
+		sent5.append([url,apk])
+		return OK
+	u5.manifest_url = primary
+	u5.fallback_manifest_url = backup
+	u5.check_now()
+	u5.completed(HTTPRequest.RESULT_TIMEOUT,0,PackedStringArray(),PackedByteArray())
+	var t1: bool = u5.calls==2 and u5.retries_left==0 and u5.busy and sent5[1][0]==primary
+	u5.completed(HTTPRequest.RESULT_CONNECTION_ERROR,0,PackedStringArray(),PackedByteArray())
+	var t2: bool = u5.calls==3 and u5.busy and u5.using_fallback and u5.retries_left==1 and sent5[2][0]==backup
+	u5.completed(HTTPRequest.RESULT_TIMEOUT,0,PackedStringArray(),PackedByteArray())
+	var t3: bool = u5.calls==4 and u5.busy and u5.using_fallback and u5.retries_left==0 and sent5[3][0]==backup
+	u5.completed(HTTPRequest.RESULT_TIMEOUT,0,PackedStringArray(),PackedByteArray())
+	var t4: bool = not u5.busy and u5.calls==4 and sent5.size()==4 and u5.status==u5.UNREACHABLE and u5.status==Loc.t("Сервер обновлений не отвечает. Проверь Wi-Fi или попробуй позже — игра работает офлайн.") and u5.status.contains("Сервер обновлений не отвечает") and not u5.update_available
+	check(t1 and t2 and t3 and t4,"v2.6.0b updates: one retry per mirror on timeout/disconnect, automatic fallback after the primary is exhausted, four fake requests total and the exact friendly offline message only at the end")
+	u5.free()
+	# --- no fallback configured: one retry, then error ---
+	var u6: Node = preload("res://src/update_manager.gd").new()
+	root.add_child(u6)
+	var sent6: Array = []
+	u6.transport = func(url: String, apk: bool) -> int:
+		sent6.append([url,apk])
+		return OK
+	u6.manifest_url = primary
+	u6.fallback_manifest_url = ""
+	u6.check_now()
+	u6.completed(HTTPRequest.RESULT_CONNECTION_ERROR,0,PackedStringArray(),PackedByteArray())
+	var n1: bool = u6.busy and u6.calls==2 and sent6.size()==2 and sent6[1][0]==primary and u6.retries_left==0
+	u6.completed(HTTPRequest.RESULT_TIMEOUT,0,PackedStringArray(),PackedByteArray())
+	check(n1 and not u6.busy and u6.calls==2 and sent6.size()==2 and u6.status==u6.UNREACHABLE,"v2.6.0b updates: without a fallback mirror a network failure is retried once and then reported with the friendly message")
+	u6.free()
+	# --- strict headless guard: check_silent makes no HTTP request and does not even mark the session checked ---
+	var u7: Node = preload("res://src/update_manager.gd").new()
+	root.add_child(u7)
+	var sent7: Array = []
+	u7.transport = func(url: String, apk: bool) -> int:
+		sent7.append([url,apk])
+		return OK
+	u7.manifest_url = primary
+	u7.fallback_manifest_url = backup
+	u7.check_silent()
+	u7.check_silent()
+	var guard_ok: bool = DisplayServer.get_name()=="headless" and u7.calls==0 and not u7.busy and not u7.silent_checked and not u7.fetching and sent7.is_empty() and u7.status=="" and up_src.contains("if DisplayServer.get_name()==\"headless\":\n\t\treturn\n\tif silent_checked:")
+	check(guard_ok,"v2.6.0b updates: check_silent() returns immediately in headless before the once-per-session flag, creates no request (calls 0) and stays completely quiet")
+	u7.free()
+	# --- quiet state machine (same path used on desktop): current and offline are silent, newer releases only set flags and signal ---
+	var u8: Node = preload("res://src/update_manager.gd").new()
+	root.add_child(u8)
+	var sent8: Array = []
+	u8.transport = func(url: String, apk: bool) -> int:
+		sent8.append([url,apk])
+		return OK
+	var quiet_signals: Array = [0]
+	u8.status_changed.connect(func() -> void: quiet_signals[0] += 1)
+	u8.manifest_url = primary
+	u8.fallback_manifest_url = backup
+	u8._begin_check(true)
+	var quiet_start: bool = u8.busy and u8.calls==1 and u8.status=="" and quiet_signals[0]==0 and sent8.size()==1
+	u8.completed(HTTPRequest.RESULT_SUCCESS,200,PackedStringArray(),v260b_body(21,"2.6.0"))
+	var quiet_current: bool = not u8.busy and u8.calls==1 and u8.status=="" and quiet_signals[0]==0 and not u8.update_available and u8.available_version==""
+	u8._begin_check(true)
+	u8.completed(HTTPRequest.RESULT_TIMEOUT,0,PackedStringArray(),PackedByteArray())
+	u8.completed(HTTPRequest.RESULT_CONNECTION_ERROR,0,PackedStringArray(),PackedByteArray())
+	u8.completed(HTTPRequest.RESULT_TIMEOUT,0,PackedStringArray(),PackedByteArray())
+	u8.completed(HTTPRequest.RESULT_TIMEOUT,0,PackedStringArray(),PackedByteArray())
+	var quiet_offline: bool = not u8.busy and u8.calls==5 and sent8.size()==5 and u8.status=="" and quiet_signals[0]==0 and not u8.update_available and u8.available_version==""
+	u8._begin_check(true)
+	u8.completed(HTTPRequest.RESULT_SUCCESS,200,PackedStringArray(),v260b_body(22,"2.7.0"))
+	var quiet_new: bool = not u8.busy and u8.calls==6 and u8.update_available and u8.available_version=="2.7.0" and u8.status.contains("2.7.0") and quiet_signals[0]==1
+	check(quiet_start and quiet_current and quiet_offline and quiet_new,"v2.6.0b quiet check: while starting, current or offline it never changes status or emits; a newer build sets update_available/available_version, updates status and emits status_changed exactly once")
+	u8.free()
+	# --- github channel: PC action starts the APK download from apk_url and opens no store/browser ---
+	var u9: Node = preload("res://src/update_manager.gd").new()
+	root.add_child(u9)
+	var sent9: Array = []
+	var opened9: Array = []
+	u9.transport = func(url: String, apk: bool) -> int:
+		sent9.append([url,apk])
+		return OK
+	u9.opener = func(url: String) -> int:
+		opened9.append(url)
+		return OK
+	u9.store_channel = "github"
+	u9.inspect(v260b_body(22,"2.7.0"))
+	var gh_ready: bool = u9.update_available and u9.action_ready() and u9.action_url()==app_url
+	var gh_started: bool = u9.open_download()
+	var gh_ok: bool = gh_ready and gh_started and u9.busy and u9.fetching and u9.calls==1 and sent9.size()==1 and sent9[0][0]==app_url and sent9[0][1]==true and opened9.is_empty() and up_src.contains("if OS.has_feature(\"android\"):") and up_src.contains("var opened := _external_open(apk_url)") and up_src.contains("download()")
+	check(gh_ok,"v2.6.0b github channel: action URL is apk_url; on PC open_download starts an APK download (Android branch opens apk_url), never the RuStore page")
+	u9.free()
+	# --- rustore channel: open_download opens strictly RUSTORE_URL, never apk_url, never downloads ---
+	var u10: Node = preload("res://src/update_manager.gd").new()
+	root.add_child(u10)
+	var sent10: Array = []
+	var opened10: Array = []
+	u10.transport = func(url: String, apk: bool) -> int:
+		sent10.append([url,apk])
+		return OK
+	u10.opener = func(url: String) -> int:
+		opened10.append(url)
+		return OK
+	u10.store_channel = "rustore"
+	u10.inspect(v260b_body(22,"2.7.0"))
+	var rs_ready: bool = u10.update_available and u10.action_ready() and u10.action_url()==u10.RUSTORE_URL and u10.apk_url==app_url and u10.sha==digest
+	var rs_open: bool = u10.open_download()
+	u10.download()
+	var rs_ok: bool = rs_ready and rs_open and opened10.size()==1 and opened10[0]=="https://www.rustore.ru/catalog/app/org.dinoquantum.squad" and sent10.is_empty() and u10.calls==0 and not u10.busy and not u10.fetching and u10.status.contains("RuStore") and u10.apk_url==app_url
+	u10.update_available = false
+	var rs_blocked: bool = not u10.open_download() and opened10.size()==1 and sent10.is_empty() and u10.calls==0
+	check(rs_ok and rs_blocked and up_src.contains("if store_channel==\"rustore\":\n\t\tif not update_available:\n\t\t\treturn false\n\t\treturn open_store()") and up_src.contains("var opened := _external_open(RUSTORE_URL)") and up_src.contains("if store_channel==\"rustore\":\n\t\treturn\n\tif not busy"),"v2.6.0b rustore channel: open_download with an available update opens strictly RUSTORE_URL, ignores apk_url, starts no HTTP request and download() is a no-op; without an available update it stays closed")
+	u10.free()
+	# --- production headless guard on the real (uninjected) instance ---
+	var u11: Node = preload("res://src/update_manager.gd").new()
+	root.add_child(u11)
+	u11.store_channel = "rustore"
+	u11.inspect(v260b_body(22,"2.7.0"))
+	var real_guard: bool = not u11.opener.is_valid() and not u11.open_download() and u11.calls==0 and not u11.busy and u11.status.contains("2.7.0") and u11.update_available
+	check(real_guard,"v2.6.0b rustore channel: the uninjected headless instance never opens a browser or starts a request, while the parsed offer and its status stay available")
+	u11.free()
+
+func v260b_loc_checks() -> void:
+	Loc.locale_override = "en"
+	Loc.apply("en")
+	var crash := "Сервер обновлений не отвечает. Проверь Wi-Fi или попробуй позже — игра работает офлайн."
+	var en_ok: bool = Loc.t(crash)=="Update server is unreachable. Check Wi-Fi or try later — the game works offline."
+	en_ok = en_ok and Loc.t("ОТКРЫТЬ RUSTORE ›")=="OPEN RUSTORE ›" and Loc.t("СКАЧАТЬ ОБНОВЛЕНИЕ")=="DOWNLOAD UPDATE" and Loc.t("Новая версия доступна в RuStore")=="New version is available in RuStore" and Loc.t("Открываем RuStore…")=="Opening RuStore…" and Loc.t("ПРОВЕРИТЬ ОБНОВЛЕНИЯ")=="CHECK FOR UPDATES"
+	en_ok = en_ok and Loc.tf("ОБНОВЛЕНИЕ v%s ›",["2.7.0"])=="UPDATE v2.7.0 ›"
+	en_ok = en_ok and Loc.t("ПЕРЕСМОТРЕТЬ ПРОЛОГ ›")=="REPLAY PROLOGUE ›" and Loc.t("ПРОЛОГ (ИСТОРИЯ)")=="PROLOGUE (STORY)" and Loc.t("К ОБ ИГРЕ  ›")=="BACK TO ABOUT  ›" and Loc.t("К АЛЬБОМУ  ›")=="BACK TO ALBUM  ›" and Loc.t("ФИНАЛЬНЫЕ ТИТРЫ")=="FINAL CREDITS" and Loc.tf("АЛЬБОМ ЯНЫ (%d/10)",[10])=="YANA'S ALBUM (10/10)"
+	var keys: Array[String] = [crash,"ОТКРЫТЬ RUSTORE ›","СКАЧАТЬ ОБНОВЛЕНИЕ","Новая версия доступна в RuStore","Открываем RuStore…","ОБНОВЛЕНИЕ v%s ›","ПЕРЕСМОТРЕТЬ ПРОЛОГ ›","ПРОЛОГ (ИСТОРИЯ)","К ОБ ИГРЕ  ›","К АЛЬБОМУ  ›","ФИНАЛЬНЫЕ ТИТРЫ","АЛЬБОМ ЯНЫ (%d/10)"]
+	for key: String in keys:
+		var value: String = Loc.t(key)
+		en_ok = en_ok and not Loc.has_cyrillic(value) and not Loc.has_px(value)
+	Loc.locale_override = "ru"
+	Loc.apply("ru")
+	var ru_ok: bool = Loc.t(crash)==crash and Loc.t("ОТКРЫТЬ RUSTORE ›")=="ОТКРЫТЬ RUSTORE ›" and Loc.t("СКАЧАТЬ ОБНОВЛЕНИЕ")=="СКАЧАТЬ ОБНОВЛЕНИЕ" and Loc.t("Новая версия доступна в RuStore")=="Новая версия доступна в RuStore" and Loc.tf("ОБНОВЛЕНИЕ v%s ›",["2.7.0"])=="ОБНОВЛЕНИЕ v2.7.0 ›" and not Loc.has_px(Loc.tf("ОБНОВЛЕНИЕ v%s ›",["2.7.0"])) and not Loc.has_px(crash)
+	ru_ok = ru_ok and Loc.t("ПЕРЕСМОТРЕТЬ ПРОЛОГ ›")=="ПЕРЕСМОТРЕТЬ ПРОЛОГ ›" and Loc.t("ПРОЛОГ (ИСТОРИЯ)")=="ПРОЛОГ (ИСТОРИЯ)" and Loc.t("К ОБ ИГРЕ  ›")=="К ОБ ИГРЕ  ›" and Loc.t("К АЛЬБОМУ  ›")=="К АЛЬБОМУ  ›" and not Loc.has_px("ПЕРЕСМОТРЕТЬ ПРОЛОГ ›") and not Loc.has_px("ПРОЛОГ (ИСТОРИЯ)")
+	check(en_ok and ru_ok,"v2.6.0p bilingual strings: exact RU/EN update messages and buttons plus the new REPLAY PROLOGUE ›, PROLOGUE (STORY), BACK TO ABOUT ›, BACK TO ALBUM ›, FINAL CREDITS and album counter; RU returns source text and every EN value has no Cyrillic or px")
+
+func v260b_indicator_checks(m: Node2D) -> void:
+	m.show_screen(m.Screen.HOME)
+	m.updater.store_channel = "github"
+	m.updater.update_available = false
+	m.updater.available_version = ""
+	var hidden: bool = m.update_pill_text()=="" and m.creator_badge_text()=="" and m.home_update_badge_text()==""
+	m.updater.update_available = true
+	m.updater.available_version = "2.7.0"
+	var ru_pill: bool = m.update_pill_text()=="ОБНОВЛЕНИЕ v2.7.0 ›" and not Loc.has_px(m.update_pill_text())
+	# Home: the gold update arrow belongs to the independent ABOUT button; MEDALS keeps its own red badge.
+	var bc: Vector2 = m.badge_center(m.ABOUT_HOME_BOX)
+	var badge_circle := Rect2(bc-Vector2.ONE*m.BADGE_RADIUS,Vector2.ONE*m.BADGE_RADIUS*2.0)
+	var badge_ok: bool = m.home_update_badge_text()=="↑" and m.UPDATE_BADGE=="↑" and m.creator_badge_text()=="" and m.ABOUT_HOME_BOX.encloses(badge_circle) and not m.ABOUT_HOME_BOX.intersects(m.MEDALS_BOX)
+	var home_buttons_ok: bool = m.MEDALS_BOX==Rect2(43,611,251,73) and m.ABOUT_HOME_BOX==Rect2(307,611,251,73) and is_equal_approx(m.ABOUT_HOME_BOX.position.x-m.MEDALS_BOX.end.x,13.0) and m.ABOUT_HOME_BOX.position.y==611.0 and m.MEDALS_BOX.size.y==73.0
+	for existing: Rect2 in [m.REWARDS,m.HELP,m.SETTINGS,m.EXIT,m.CAMPAIGN,m.FREE,m.HANGAR,m.BASE]:
+		home_buttons_ok = home_buttons_ok and not m.MEDALS_BOX.intersects(existing) and not m.ABOUT_HOME_BOX.intersects(existing)
+	# Base: В МЕНЮ is pinned to the Hangar's top-right band; the gold notification sits to its right,
+	# clear of the pet grid, inspector card, header title and footer.
+	var pill: Rect2 = m.UPDATE_PILL
+	var geometry: bool = m.HANGAR_BACK==Rect2(812,44,184,54) and pill==Rect2(1010,52,226,38) and pill.position.y>=44.0 and pill.end.x<=1236.0 and pill.end.y<=98.0 and not pill.intersects(m.HANGAR_BACK)
+	for j: int in 10:
+		geometry = geometry and not pill.intersects(m.pet_box(j))
+	for r: Rect2 in [m.PET,m.SUB_BACK,m.NOTICE,m.PET_FRAME,m.HANGAR_BACK]:
+		geometry = geometry and not pill.intersects(r)
+	for i: int in 15:
+		geometry = geometry and not pill.intersects(m.base_hub.marker_rect(i))
+	geometry = geometry and not pill.intersects(m.base_hub.TABLE) and not pill.intersects(m.base_hub.BUBBLE) and not pill.intersects(m.base_hub.bubble_rect())
+	var menu_src := FileAccess.get_file_as_string("res://src/menu.gd")
+	var workshop_src := FileAccess.get_file_as_string("res://src/workshop.gd")
+	var creator_src := FileAccess.get_file_as_string("res://src/creator_screen.gd")
+	var home_start: int = menu_src.find("func home_content() -> void:")
+	var home_end: int = menu_src.find("func home_guide_hint()",home_start)
+	var home_fn: String = menu_src.substr(home_start,home_end-home_start)
+	var ui_src_ok: bool = menu_src.contains("updater.check_silent()") and menu_src.contains("if screen==Screen.BASE and updater.update_available and not updater.available_version.is_empty() and UPDATE_PILL.has_point(p):") and home_fn.contains("creator_panel()") and not home_fn.contains("update_pill_view()")
+	ui_src_ok = ui_src_ok and workshop_src.contains("if not update_pill_text().is_empty():\n\t\t\tupdate_pill_view()") and creator_src.contains("return UPDATE_BADGE if updater.update_available") and creator_src.contains("update_badge(ABOUT_HOME_BOX)") and creator_src.contains("Loc.t(\"ОТКРЫТЬ RUSTORE ›\")") and creator_src.contains("Loc.t(\"Новая версия доступна в RuStore\")") and creator_src.contains("Loc.t(\"СКАЧАТЬ ОБНОВЛЕНИЕ\")")
+	check(hidden and ru_pill and badge_ok and home_buttons_ok and geometry and ui_src_ok,"v2.8 update indicators: Home keeps independent MEDALS/ABOUT and no pill; Base pins В МЕНЮ at HANGAR_BACK and draws the gold notification to its right clear of all cards, inspector, markers, bubble, table and footer; RU label clean")
+	m.status_open = false
+	m.donate_open = false
+	m.updater.calls = 0
+	# This is an offline dialog probe. The release workflow configures real manifest endpoints
+	# before running tests, so use the same explicit blank endpoints as the compiled-APK probe.
+	var saved_manifest: String = m.updater.manifest_url
+	var saved_fallback: String = m.updater.fallback_manifest_url
+	m.updater.manifest_url = ""
+	m.updater.fallback_manifest_url = ""
+	m.show_screen(m.Screen.BASE)
+	await v260f_redraw(m)
+	m.press(m.UPDATE_PILL.get_center())
+	await process_frame
+	var click_ok: bool = m.screen==m.Screen.ABOUT and not m.status_open and m.updater.calls==0 and m.updater.update_available and m.sound.last_cue==ArenaPowers.Sound.UI
+	m.press(m.ABOUT_UPDATE.get_center())
+	await process_frame
+	var opened_ok: bool = m.status_open and m.screen==m.Screen.ABOUT and m.updater.calls==0
+	# RuStore action in the real ABOUT dialog: FETCH opens strictly the store page, no APK request.
+	var ui_sent: Array = []
+	var ui_opened: Array = []
+	m.updater.store_channel = "rustore"
+	m.updater.transport = func(url: String, apk: bool) -> int:
+		ui_sent.append([url,apk])
+		return OK
+	m.updater.opener = func(url: String) -> int:
+		ui_opened.append(url)
+		return OK
+	m.updater.inspect(v260b_body(22,"2.7.0"))
+	m.press(m.FETCH.get_center())
+	var dialog_ok: bool = m.status_open and m.screen==m.Screen.ABOUT and ui_opened.size()==1 and ui_opened[0]==m.updater.RUSTORE_URL and ui_sent.is_empty() and m.updater.calls==0 and m.updater.update_available
+	check(click_ok and opened_ok and dialog_ok,"v2.7.0 indicator actions: clicking Base gold pill opens ABOUT; its single update button opens the status window without a new request; RuStore FETCH opens only RUSTORE_URL and starts no APK transport")
+	m.updater.manifest_url = saved_manifest
+	m.updater.fallback_manifest_url = saved_fallback
+	m.updater.opener = Callable()
+	m.updater.transport = Callable()
+	m.back()
+	m.save.data.stats.head_eats = 10
+	var medal_first: bool = m.medal_alert() and m.creator_badge_text()=="!" and m.home_update_badge_text()=="↑"
+	Loc.locale_override = "en"
+	Loc.apply("en")
+	var en_pill: bool = m.update_pill_text()=="UPDATE v2.7.0 ›" and not Loc.has_cyrillic(m.update_pill_text()) and not Loc.has_px(m.update_pill_text())
+	Loc.locale_override = "ru"
+	Loc.apply("ru")
+	check(medal_first and en_pill,"v2.7.0 indicator channels are independent: MEDALS shows red ! for a claimable medal while ABOUT keeps its gold update arrow, and the Base pill reads UPDATE v2.7.0 › cleanly in English")
+
+func v260b_asset_checks() -> void:
+	var main_hash: String = FileAccess.get_sha256("res://assets/icons/main.png")
+	var fg_hash: String = FileAccess.get_sha256("res://assets/icons/foreground.png")
+	var bg_hash: String = FileAccess.get_sha256("res://assets/icons/background.png")
+	var new_icon_ok: bool = main_hash=="b28472a3169e893f6283c975c0fbbbb0598ad460a2767246f5be73c40973bce3" and fg_hash=="3bce01c3e7899de22964c2b0558a6cb28487fbce2fb5775df426f1de4e6d0e88" and bg_hash=="1eaa1bed8118e7cef2ebede636622892c13b7b9dd2a0e93a1d772fd613d06599" and fg_hash!="c949cb5c316cdf196586eb910ede8deb721011fe80d0bc13483d28f241c2e77e" and main_hash!="32a73480ad11009826922cc92f21f12ae08bdb5d03823e9b207962cc64d96890"
+	var emblem_ok: bool = FileAccess.get_sha256("res://assets/ui/app_emblem.webp")=="a6b6fd78401f20d343336f5b9657e2565ecefa6637a5951be666323075734352" and FileAccess.get_sha256("res://assets/ui/boot.png")=="6bf44a33163b63414f2d7e7547b5ceb5a53ccac3dac180e014add0675ca68de5"
+	var rr_ok := true
+	if FileAccess.file_exists("res://build/rustore-icon-512.png"):
+		rr_ok = FileAccess.get_sha256("res://build/rustore-icon-512.png")=="cf15c6849d9178acc850034ce68408fbba6c0d549addf50c5ea7e91be2a32522"
+	check(new_icon_ok and emblem_ok and rr_ok,"v2.6.0b new launcher artwork: main.png and foreground.png are the regenerated files from app_icon.jpeg, background.png stays the bright emerald-teal #27978E fill, build/rustore-icon-512.png is the fresh 512x512 export and app_emblem.webp/boot.png are byte-identical to before")
+
+func v260b_menu_checks() -> void:
+	var folder := fixture_dir.path_join("v260b_atmo")
+	clear_dir(folder)
+	var seeded := v250_seed(folder,"ru",true)
+	var m: Node2D = load("res://menu.tscn").instantiate()
+	m.save = seeded
+	root.add_child(m)
+	await process_frame
+	m.set_process(false)
+	var menu_src := FileAccess.get_file_as_string("res://src/menu.gd")
+	var lazy_ok: bool = m.screen==m.Screen.HOME and m.scene_art==null and m.scene_path=="" and m.base_hub.art!=null and m.updater.calls==0 and not m.updater.silent_checked and not ResourceLoader.has_cached(m.SCENE_PATHS[9]) and not menu_src.contains("preload(\"res://assets/scenes/") and not menu_src.contains("load(\"res://assets/scenes/")
+	check(lazy_ok,"v2.6.0b menu backgrounds: HOME keeps the live BaseHub panorama and no plain scene texture; SCENE_PATHS are loaded lazily by ResourceLoader without any preload of res://assets/scenes/; headless Home keeps updater calls at 0")
+	# Exact per-screen mapping, veils and single-owner lifetime.
+	m.show_screen(m.Screen.HANGAR)
+	var mapping_ok: bool = m.scene_art!=null and m.scene_path.ends_with("scene_01_base_hub.webp") and not m.scene_path.ends_with("scene_10_prologue_alarm.webp") and m.atmosphere_scene(m.Screen.HANGAR)==0 and m.atmosphere_veil(m.Screen.HANGAR)==m.VEIL_DEEP and not ResourceLoader.has_cached(m.scene_path)
+	var old_tex: Texture2D = m.scene_art
+	var old_path: String = m.scene_path
+	var watch: WeakRef = weakref(old_tex)
+	old_tex = null
+	m.show_screen(m.Screen.MAP)
+	mapping_ok = mapping_ok and m.scene_art!=null and m.scene_path.ends_with("scene_04_prologue_launch.webp") and m.atmosphere_scene(m.Screen.MAP)==3 and m.atmosphere_veil(m.Screen.MAP)==m.VEIL_DEEP and not ResourceLoader.has_cached(old_path)
+	for row: Array in [[m.Screen.BASE,"scene_01_base_hub.webp",0],[m.Screen.TROPHIES,"scene_01_base_hub.webp",0],[m.Screen.STARS,"scene_01_base_hub.webp",0],[m.Screen.PILOT,"scene_01_base_hub.webp",0],[m.Screen.CREATOR,"scene_01_base_hub.webp",0],[m.Screen.ABOUT,"scene_01_base_hub.webp",0],[m.Screen.HELP,"scene_01_base_hub.webp",0],[m.Screen.SETTINGS,"scene_01_base_hub.webp",0]]:
+		m.show_screen(row[0])
+		mapping_ok = mapping_ok and m.scene_art!=null and m.scene_path.ends_with(row[1]) and m.atmosphere_scene(row[0])==int(row[2]) and m.atmosphere_veil(row[0])==m.VEIL_DEEP and not ResourceLoader.has_cached(m.scene_path)
+	await process_frame
+	var weak_released: bool = watch.get_ref()==null
+	check(mapping_ok and weak_released and is_equal_approx(m.VEIL_SOFT.a,0.80) and is_equal_approx(m.VEIL_DEEP.a,0.82) and is_equal_approx(m.VEIL_SOFT.r,0.024) and is_equal_approx(m.VEIL_DEEP.r,0.024) and is_equal_approx(m.VEIL_SOFT.g,0.055) and is_equal_approx(m.VEIL_DEEP.g,0.055) and is_equal_approx(m.VEIL_SOFT.b,0.135) and is_equal_approx(m.VEIL_DEEP.b,0.135),"v2.6.0p atmosphere map: HANGAR uses the calm island base-hub laboratory panorama with the deeper 0.82 veil and never the alarm scene; BASE, TROPHIES, STARS, PILOT, CREATOR, ABOUT, HELP and SETTINGS use the same island panorama with 0.82 veil; MAP uses the launch scene with 0.82 veil; the previous texture is freed on switch and nothing stays globally cached")
+	# Biome scenes for STAGES, TASK, VICTORY, RETRY and tournament RESULTS.
+	var biomes_ok := true
+	for screen_id: int in [m.Screen.STAGES,m.Screen.TASK,m.Screen.VICTORY,m.Screen.RETRY]:
+		for biome: int in 5:
+			m.sector = biome
+			m.show_screen(screen_id)
+			biomes_ok = biomes_ok and m.scene_art!=null and m.scene_path.ends_with(m.SCENE_PATHS[m.SEASON_SCENES[biome]].get_file()) and m.atmosphere_scene(screen_id)==m.SEASON_SCENES[biome] and m.atmosphere_veil(screen_id)==m.VEIL_SOFT and is_equal_approx(m.scene_zoom,1.0) and m.scene_focus==Vector2(0.5,0.5)
+	var tour_results_ok := true
+	m.sector = -1
+	for biome: int in 5:
+		m.payout = {"tournament":true,"arena_won":biome%2==0,"survivors":4,"coins":0,"cups":0,"xp":0,"arena_wins":0,"arena_streak":0}
+		m.result_biome = biome
+		m.show_screen(m.Screen.RESULTS)
+		tour_results_ok = tour_results_ok and m.scene_art!=null and m.scene_path.ends_with(m.SCENE_PATHS[m.SEASON_SCENES[biome]].get_file()) and m.atmosphere_scene(m.Screen.RESULTS)==m.SEASON_SCENES[biome] and m.atmosphere_veil(m.Screen.RESULTS)==m.VEIL_SOFT
+	check(biomes_ok and tour_results_ok,"v2.6.0b atmosphere biomes: STAGES, TASK, VICTORY and RETRY show the current biome's seasonal scene under a 0.80 veil for all five sectors, and tournament RESULTS uses the finished arena biome's scene")
+	# Special screens untouched.
+	m.sector = 2
+	m.card = 0
+	var special_ok: bool = m.atmosphere_scene(m.Screen.HOME)==-1 and m.atmosphere_scene(m.Screen.PROLOGUE)==-1 and m.atmosphere_scene(m.Screen.SEASON_INTRO)==-1 and m.atmosphere_scene(m.Screen.FINAL)==-1 and m.atmosphere_scene(m.Screen.BRIEF)==-1 and m.atmosphere_scene(m.Screen.ALBUM)==-1 and m.atmosphere_scene(m.Screen.CREDITS)==-1 and m.atmosphere_scene(m.Screen.PLAY)==-1
+	special_ok = special_ok and m.scene_index_for(m.Screen.PROLOGUE)==0 and m.scene_index_for(m.Screen.SEASON_INTRO)==m.SEASON_SCENES[2] and m.scene_index_for(m.Screen.BRIEF)==m.SEASON_SCENES[2] and m.scene_index_for(m.Screen.FINAL)==7 and m.scene_index_for(m.Screen.ALBUM)==-1 and m.scene_index_for(m.Screen.CREDITS)==-1 and m.scene_index_for(m.Screen.PLAY)==-1
+	m.show_screen(m.Screen.HOME)
+	var home_release: bool = m.scene_art==null and m.scene_path=="" and m.base_hub.art!=null
+	m.start_prologue(false)
+	await process_frame
+	var prologue_ok: bool = m.screen==m.Screen.PROLOGUE and m.scene_art!=null and m.scene_path.ends_with("scene_01_base_hub.webp") and m.ken_tween!=null and m.ken_tween.is_valid()
+	m.show_screen(m.Screen.HOME)
+	await process_frame
+	check(special_ok and home_release and prologue_ok and m.scene_art==null,"v2.6.0b special menu modes preserved: HOME releases scene art and keeps live BaseHub, PROLOGUE still opens on the panorama with Ken Burns, and PROLOGUE, SEASON_INTRO, FINAL, BRIEF, ALBUM, CREDITS, HOME and PLAY keep their dedicated scene routing")
+	# Repeated switches release every texture and entering battle unloads the background.
+	m.show_screen(m.Screen.HANGAR)
+	var before_battle: bool = m.scene_art!=null
+	var weaks: Array = []
+	for cycle: int in 3:
+		for screen_id: int in [m.Screen.HANGAR,m.Screen.MAP,m.Screen.BASE,m.Screen.STAGES,m.Screen.CREATOR]:
+			m.show_screen(screen_id)
+			weaks.append(weakref(m.scene_art))
+	m.show_screen(m.Screen.HOME)
+	await process_frame
+	var all_released: bool = m.scene_art==null and m.arena==null
+	for w: WeakRef in weaks:
+		all_released = all_released and w.get_ref()==null
+	m.show_screen(m.Screen.HANGAR)
+	before_battle = before_battle and m.scene_art!=null and m.scene_path.ends_with("scene_01_base_hub.webp") and not m.scene_path.ends_with("scene_10_prologue_alarm.webp")
+	m.play(-1)
+	await process_frame
+	var battle_ok: bool = m.arena!=null and m.screen==m.Screen.PLAY and m.scene_art==null and m.scene_path=="" and not ResourceLoader.has_cached(m.SCENE_PATHS[0]) and not ResourceLoader.has_cached(m.SCENE_PATHS[9]) and m.updater.calls==0
+	m.home()
+	await process_frame
+	var returned_ok: bool = m.arena==null and m.scene_art==null and m.scene_path=="" and m.base_hub.art!=null and m.updater.calls==0
+	check(before_battle and all_released and battle_ok and returned_ok,"v2.6.0b atmosphere lifetime: 15 switches keep at most one owned texture and release all previous ones; entering a real tournament battle unloads the menu scene (scene_art null, path empty, not cached) with zero update requests, and returning Home restores the live BaseHub")
+	await v260b_indicator_checks(m)
+	await process_frame
+	m.free()
+	await process_frame
+	clear_dir(folder)
+
+func v260f_redraw(m: Node2D) -> void:
+	m.queue_redraw()
+	await process_frame
+	await process_frame
+
+func v260p_polish_checks() -> void:
+	var folder := fixture_dir.path_join("v260p_polish")
+	clear_dir(folder)
+	DirAccess.make_dir_recursive_absolute(folder)
+	var storage := SaveManager.new(folder)
+	v260_fill_rich(storage,"ru")
+	var m: Node2D = load("res://menu.tscn").instantiate()
+	m.save = SaveManager.new(folder)
+	root.add_child(m)
+	await process_frame
+	await process_frame
+	m.set_process(false)
+	var workshop_src := FileAccess.get_file_as_string("res://src/workshop.gd")
+	var creator_src := FileAccess.get_file_as_string("res://src/creator_screen.gd")
+	var album_src := FileAccess.get_file_as_string("res://src/album_screen.gd")
+	var menu_src := FileAccess.get_file_as_string("res://src/menu.gd")
+
+	# 1. Hangar now uses the calm island/base-hub panorama under the deeper navy veil, never the alarm scene.
+	m.show_screen(m.Screen.HANGAR)
+	await process_frame
+	var calm_ok: bool = m.screen==m.Screen.HANGAR and m.scene_art!=null and m.scene_path.ends_with("scene_01_base_hub.webp") and not m.scene_path.ends_with("scene_10_prologue_alarm.webp") and m.atmosphere_scene(m.Screen.HANGAR)==0 and m.atmosphere_veil(m.Screen.HANGAR)==m.VEIL_DEEP and is_equal_approx(m.VEIL_DEEP.a,0.82) and not ResourceLoader.has_cached(m.scene_path) and not menu_src.contains("preload(\"res://assets/scenes/")
+	calm_ok = calm_ok and menu_src.contains("Screen.HANGAR:\n\t\t\treturn 0\n") and menu_src.contains("Screen.STAGES, Screen.TASK, Screen.VICTORY, Screen.RETRY, Screen.RESULTS:\n\t\t\treturn VEIL_SOFT")
+	check(calm_ok,"v2.6.0p Hangar calm backdrop: Screen.HANGAR lazily loads scene_01_base_hub.webp (island laboratory panorama) under VEIL_DEEP 0.82 instead of the alarm scene with the frightened face; still no preload and biome screens keep VEIL_SOFT")
+
+	# --- Final v2.6.0 Hangar acceptance: owner artwork, layering, shader, modular grid, notice and merge counter. ---
+	Loc.apply("ru")
+	m.show_screen(m.Screen.HANGAR)
+	m.tab = 0
+	m.selected = 0
+	m.page = 0
+	m.gallery = false
+	m.reveal = -1
+	m.prize = false
+	m.notice = ""
+	m.clear_drag()
+	m.save.data.active_skin = 0
+	await v260f_redraw(m)
+
+	# 2. Owner's artistic WebP is imported, compact, RGBA with clear corners, and the Sprite2D uses it.
+	var asset_path := "res://assets/ui/hangar_dino.webp"
+	var asset_bytes: PackedByteArray = FileAccess.get_file_as_bytes(asset_path)
+	var art_image := Image.new()
+	var art_decoded: int = art_image.load_webp_from_buffer(asset_bytes)
+	var corners_clear: bool = art_image.get_size()==Vector2i(640,415)
+	for corner: Vector2i in [Vector2i(0,0),Vector2i(639,0),Vector2i(0,414),Vector2i(639,414)]:
+		corners_clear = corners_clear and art_image.get_pixel(corner.x,corner.y).a==0.0
+	var asset_ok: bool = FileAccess.file_exists(asset_path) and FileAccess.file_exists(asset_path+".import") and art_decoded==OK and corners_clear and art_image.detect_alpha()!=Image.ALPHA_NONE and asset_bytes.size()<=80000 and m.SERPENT_TEXTURE.get_size()==Vector2(640,415) and m.serpent_sprite.texture==m.SERPENT_TEXTURE
+	var prep_src := FileAccess.get_file_as_string("res://tools/prepare_assets.py")
+	asset_ok = asset_ok and prep_src.contains("def cutout_solid_background(image):") and prep_src.contains("def prepare_hangar_dino(root, testing=False):") and prep_src.contains("rgba.getchannel(\"A\").getextrema()[0] == 255") and prep_src.contains("Image.Resampling.LANCZOS") and prep_src.contains("HANGAR_MAX_BYTES = 80000") and prep_src.contains("quality=quality, method=6, alpha_quality=100") and prep_src.contains("prepare_hangar_dino(root, testing)")
+	check(asset_ok,"v2.6.0f artistic Dino-Snake asset: source alpha is preserved when present, opaque sources use edge-connected cutout with decontaminated anti-aliased contour, LANCZOS output is 640x415 RGBA WebP within 80000 bytes, Godot import sidecar exists and serpent_sprite loads the same texture")
+
+	# 3. serpent_sprite and its foreground overlay are visible only in the live Arsenal tab, never over gallery/reveal/prize/other screens.
+	var layering_ok: bool = m.serpent_sprite.visible and m.arsenal_overlay.visible and m.serpent_sprite.get_parent()==m and m.serpent_sprite.z_index==1 and m.arsenal_overlay.z_index==2 and m.serpent_sprite.position==m.origin+Vector2(274,434)*m.factor and m.SERPENT_RECT.get_center()==Vector2(274,434) and m.arsenal_overlay.position==m.origin and m.arsenal_overlay.scale==Vector2.ONE*m.factor
+	m.tab = 1
+	await v260f_redraw(m)
+	layering_ok = layering_ok and not m.serpent_sprite.visible and not m.arsenal_overlay.visible
+	m.tab = 0
+	m.gallery = true
+	await v260f_redraw(m)
+	layering_ok = layering_ok and not m.serpent_sprite.visible and not m.arsenal_overlay.visible
+	m.gallery = false
+	m.reveal = 0
+	await v260f_redraw(m)
+	layering_ok = layering_ok and not m.serpent_sprite.visible and not m.arsenal_overlay.visible
+	m.reveal = -1
+	m.prize = true
+	await v260f_redraw(m)
+	layering_ok = layering_ok and not m.serpent_sprite.visible and not m.arsenal_overlay.visible
+	m.prize = false
+	m.show_screen(m.Screen.MAP)
+	await v260f_redraw(m)
+	layering_ok = layering_ok and not m.serpent_sprite.visible and not m.arsenal_overlay.visible
+	m.show_screen(m.Screen.HANGAR)
+	m.tab = 0
+	await v260f_redraw(m)
+	layering_ok = layering_ok and m.serpent_sprite.visible and m.arsenal_overlay.visible
+	workshop_src = FileAccess.get_file_as_string("res://src/workshop.gd")
+	layering_ok = layering_ok and workshop_src.contains("serpent_sprite.z_index = 1") and workshop_src.contains("arsenal_overlay.z_index = 2") and workshop_src.contains("class ArsenalOverlay extends Node2D:") and workshop_src.contains("_draw_callouts(pulse,active_slot)\n\t\tfor j: int in 4:\n\t\t\t_draw_slot") and workshop_src.contains("_draw_ghost(d)")
+	check(layering_ok,"v2.6.0f z-order and visibility: the parent paints DIAGRAM/panel/grid, serpent_sprite sits at z=1 centred in SERPENT_RECT, and the lightweight z=2 ArsenalOverlay paints callouts then four cards then the drag ghost; both layers hide on another tab, gallery, chest reveal, reward modal and other screens, and restore in the live Arsenal")
+
+	# 4. Default skin keeps the untouched painter palette; skins 1..7 switch one shader material and drive its dye/flip parameters.
+	var shader_switch_ok: bool = m.serpent_sprite.material==null
+	for skin: int in range(1,8):
+		m.save.data.active_skin = skin
+		await v260f_redraw(m)
+		var skin_material: Variant = m.serpent_sprite.material
+		shader_switch_ok = shader_switch_ok and skin_material is ShaderMaterial and skin_material.shader.resource_path.ends_with("src/skin.gdshader") and skin_material.get_shader_parameter("dye")==GearCatalog.COLORS[skin] and skin_material.get_shader_parameter("flip")==false and skin_material.get_shader_parameter("preserve_warm")==true
+	m.save.data.active_skin = 0
+	await v260f_redraw(m)
+	shader_switch_ok = shader_switch_ok and m.serpent_sprite.material==null
+	var skin_src := FileAccess.get_file_as_string("res://src/skin.gdshader")
+	shader_switch_ok = shader_switch_ok and skin_src.contains("uniform bool preserve_warm = false;") and skin_src.contains("smoothstep(.19,.36,p.r-max(p.g,p.b))") and skin_src.contains("dye.rgb*p.r+vec3(p.g*.22)") and workshop_src.contains("serpent_sprite.material = null") and workshop_src.contains("serpent_material.set_shader_parameter(\"preserve_warm\",true)")
+	check(shader_switch_ok,"v2.6.0f skin shader: active_skin 0 detaches the material so the original red-gold artwork, gold trim, ivory teeth and cyan crest render untouched; each skin 1..7 sets dye=GearCatalog.COLORS[skin], flip=false and the selective red-lacquer gate that leaves warm gold/ivory/cyan outside the weight")
+
+	# 5. Modular Hangar grid, header pair and equal tabs.
+	var header_ok: bool = m.HANGAR_BACK==Rect2(812,44,184,54) and m.WALLET==Rect2(1010,44,226,54) and m.HANGAR_BACK.position.y==m.WALLET.position.y and m.HANGAR_BACK.size.y==m.WALLET.size.y and m.HANGAR_BACK.size.y==54.0 and is_equal_approx(m.WALLET.position.x-m.HANGAR_BACK.end.x,14.0) and is_equal_approx(m.WALLET.end.x,1236.0)
+	var tabs_ok := true
+	for j: int in 4:
+		var tb: Rect2 = m.tab_box(j)
+		tabs_ok = tabs_ok and tb==Rect2(32+304*j,125,292,60)
+		if j>0:
+			tabs_ok = tabs_ok and is_equal_approx(tb.position.x-m.tab_box(j-1).end.x,12.0)
+	tabs_ok = tabs_ok and is_equal_approx(m.tab_box(0).position.x,32.0) and is_equal_approx(m.tab_box(3).end.x,1236.0)
+	var wallet_safe: bool = true
+	var meta_src := FileAccess.get_file_as_string("res://src/meta_screen.gd")
+	meta_src = meta_src
+	wallet_safe = meta_src.contains("const WALLET := Rect2(1010,44,226,54)") and meta_src.contains("WALLET.get_center().y+27*0.34") and m.show_wallet()
+	check(header_ok and tabs_ok and wallet_safe,"v2.6.0f header and tabs: HANGAR_BACK and WALLET share y=44, height=54, 18 px radius via the common button/panel baseline and a 14 px gap to right edge 1236; four equal 292x60 tabs start at x=32 with uniform 12 px gaps and end at x=1236; WALLET is live only through the existing five-screen gate")
+
+	# 6. Columns: top axis 196..230, bottom axis 672, right edge 1236 and the same outer margins for all four slot cards.
+	var header_axis_ok: bool = m.DIAGRAM==Rect2(32,196,484,476) and m.DIAGRAM.position.y==196.0 and m.DREAM==Rect2(854,196,204,34) and m.LEFT==Rect2(1088,196,42,34) and m.RIGHT==Rect2(1194,196,42,34) and m.DREAM.position.y==m.LEFT.position.y and m.LEFT.position.y==m.RIGHT.position.y and m.DREAM.end.y==230.0 and m.LEFT.end.y==230.0 and m.RIGHT.end.y==230.0
+	var footer_ok: bool = m.DETAIL==Rect2(526,496,710,108) and m.EQUIP==Rect2(526,612,222,60) and m.BOOST==Rect2(758,612,226,60) and m.MERGE==Rect2(994,612,242,60) and m.DIAGRAM.end.y==m.EQUIP.end.y and m.EQUIP.end.y==m.BOOST.end.y and m.BOOST.end.y==m.MERGE.end.y and m.EQUIP.end.y==672.0 and is_equal_approx(m.BOOST.position.x-m.EQUIP.end.x,10.0) and is_equal_approx(m.MERGE.position.x-m.BOOST.end.x,10.0)
+	var right_ok: bool = is_equal_approx(m.WALLET.end.x,1236.0) and is_equal_approx(m.tab_box(3).end.x,1236.0) and is_equal_approx(m.DETAIL.end.x,1236.0) and is_equal_approx(m.MERGE.end.x,1236.0) and is_equal_approx(m.cell(3).end.x,1236.0) and is_equal_approx(m.cell(7).end.x,1236.0) and m.cell(3).size==Vector2(170,120)
+	var right_axis_ok: bool = m.DETAIL.position.x==526.0 and m.EQUIP.position.x==526.0 and m.cell(0).position.x==526.0 and m.socket(0).position.x+m.socket(0).size.x==488.0
+	footer_ok = footer_ok and right_ok and right_axis_ok and workshop_src.contains("panel(DETAIL,Color(\"0a1a34\"),Color(c,0.62),16)") and workshop_src.contains("merge_action_text(d,selected)") and workshop_src.contains("\"РЕЛИКВИИ ›\"")
+	check(header_axis_ok and footer_ok,"v2.6.0f column grid: DIAGRAM and Arsenal controls share top axis y=196..230; DETAIL ends at x=1236 and sits 8 px above EQUIP/BOOST/MERGE, all three buttons are 60 px tall ending exactly at y=672 together with DIAGRAM; the bag grid also reaches x=1236 and the gallery button is renamed RELICS")
+
+	var socket_ok := true
+	for j: int in 4:
+		var sr: Rect2 = m.socket(j)
+		socket_ok = socket_ok and sr.size==Vector2(208,60) and m.DIAGRAM.encloses(sr)
+		for k: int in range(j+1,4):
+			socket_ok = socket_ok and not sr.intersects(m.socket(k))
+	var inset_left: float = m.socket(1).position.x-m.DIAGRAM.position.x
+	var inset_right: float = m.DIAGRAM.end.x-m.socket(0).end.x
+	var inset_top: float = m.socket(1).position.y-m.DIAGRAM.position.y
+	var inset_bottom: float = m.DIAGRAM.end.y-m.socket(2).end.y
+	socket_ok = socket_ok and inset_left==28.0 and inset_right==inset_left and inset_top==inset_left and inset_bottom==inset_left and is_equal_approx(m.socket(0).position.x-m.socket(1).end.x,12.0) and m.socket(1).position.y==m.socket(0).position.y and m.socket(2).position.y==m.socket(3).position.y
+	var gaps_top: float = m.socket(1).end.y-m.DIAGRAM.position.y
+	var gaps_art: float = m.SERPENT_RECT.position.y-m.socket(0).end.y
+	var gaps_bottom: float = m.socket(2).position.y-m.SERPENT_RECT.end.y
+	var artwork_ok: bool = m.DIAGRAM.encloses(m.SERPENT_RECT) and gaps_art>=8.0 and gaps_bottom>=8.0 and m.SERPENT_RECT.size==Vector2(438,284)
+	socket_ok = socket_ok and artwork_ok and m.SERPENT_RECT.end.y<m.socket(2).position.y
+	check(socket_ok,"v2.6.0f slot symmetry: four identical 208x60 cards have 28 px outer inset on all four DIAGRAM sides, equal 12 px column gap and symmetric rows; the full art rectangle 438x284 stays inside DIAGRAM strictly between rows with 8 px clearance above and below and no card intersection")
+
+	# 7. Real failed merge click produces the notice; plaque is strictly below all buttons inside 1280x720.
+	m.show_screen(m.Screen.HANGAR)
+	m.tab = 0
+	m.selected = 0
+	m.page = 0
+	m.gallery = false
+	m.reveal = -1
+	m.prize = false
+	m.notice = ""
+	await v260f_redraw(m)
+	m.press(m.MERGE.get_center())
+	await v260f_redraw(m)
+	var failed_merge_notice: bool = m.notice=="Нужны три одинаковые вещи одной редкости ниже легендарной" and m.save.data.inventory.size()==8 and m.selected==0
+	var plaque: Rect2 = m.NOTICE
+	var screen_bounds := Rect2(0,0,1280,720)
+	var plaque_clear: bool = plaque==Rect2(200,680,880,32) and screen_bounds.encloses(plaque) and not plaque.intersects(m.DIAGRAM) and not plaque.intersects(m.DETAIL) and not plaque.intersects(m.EQUIP) and not plaque.intersects(m.BOOST) and not plaque.intersects(m.MERGE)
+	var min_gap: float = minf(minf(plaque.position.y-m.DIAGRAM.end.y,plaque.position.y-m.DETAIL.end.y),minf(plaque.position.y-m.EQUIP.end.y,minf(plaque.position.y-m.BOOST.end.y,plaque.position.y-m.MERGE.end.y)))
+	plaque_clear = plaque_clear and min_gap>=6.0 and 720.0-plaque.end.y>=8.0
+	var notice_src_ok: bool = workshop_src.contains("const NOTICE := Rect2(200,680,880,32)") and workshop_src.contains("panel(NOTICE,Color(\"071229f2\"),GOLD,16)") and workshop_src.contains("line(message,NOTICE.position.x+16,702,NOTICE.size.x-32,18,GOLD)") and workshop_src.contains("if reveal<0 and (save.failed or not notice.is_empty()):")
+	check(failed_merge_notice and plaque_clear and notice_src_ok,"v2.6.0f merge notice: clicking MERGE with one Plasma Fangs copy keeps inventory unchanged and sets the explanatory RU notice; its dark gold-rimmed plaque Rect2(200,680,880,32) has baseline 702, clearances of 8 px to DIAGRAM/DETAIL and every bottom button (>=6 required), and ends at y=712 inside 720 without touching any of them; save.failed uses the same band")
+
+	# 8. Merge button wording for one copy, two copies, ready trio and legendary max in RU and EN.
+	var one_copy: Dictionary = {"inventory":[{"id":4,"rarity":1,"level":1}]}
+	var two_copies: Dictionary = {"inventory":[{"id":4,"rarity":1,"level":1},{"id":4,"rarity":1,"level":4}]}
+	var three_copies: Dictionary = {"inventory":[{"id":4,"rarity":1,"level":1},{"id":4,"rarity":1,"level":4},{"id":4,"rarity":1,"level":2}]}
+	var max_rank: Dictionary = {"inventory":[{"id":4,"rarity":3,"level":5}]}
+	Loc.apply("ru")
+	var merge_ru: bool = Loc.active_lang=="ru" and m.merge_action_text(one_copy,0)=="СЛИЯНИЕ (1/3)" and m.merge_action_text(two_copies,0)=="СЛИЯНИЕ (2/3)" and m.merge_action_text(three_copies,0)=="СЛИЯНИЕ 3→1!" and m.merge_action_text(max_rank,0)=="МАКС. РАНГ" and m.merge_action_text(two_copies,1)=="СЛИЯНИЕ (2/3)"
+	check(merge_ru,"v2.6.0f RU merge counter: the MERGE button reads СЛИЯНИЕ (1/3) for one identical item, СЛИЯНИЕ (2/3) for two, СЛИЯНИЕ 3→1! for a ready trio and МАКС. РАНГ for a legendary item, regardless of which copy is selected")
+	Loc.apply("en")
+	var merge_en: bool = Loc.active_lang=="en" and m.merge_action_text(one_copy,0)=="MERGE (1/3)" and m.merge_action_text(two_copies,0)=="MERGE (2/3)" and m.merge_action_text(three_copies,0)=="MERGE 3→1!" and m.merge_action_text(max_rank,0)=="MAX RARITY" and m.merge_action_text(two_copies,1)=="MERGE (2/3)"
+	var new_en: Array[String] = [m.merge_action_text(one_copy,0),m.merge_action_text(two_copies,0),m.merge_action_text(three_copies,0),m.merge_action_text(max_rank,0),Loc.t("РЕЛИКВИИ ›")]
+	var english_clean := true
+	for phrase: String in new_en:
+		english_clean = english_clean and not Loc.has_cyrillic(phrase) and not Loc.has_px(phrase)
+	merge_en = merge_en and Loc.t("РЕЛИКВИИ ›")=="RELICS ›" and english_clean and LocCatalog.STRINGS.get("СЛИЯНИЕ (%d/3)")=="MERGE (%d/3)" and LocCatalog.STRINGS.get("МАКС. РАНГ")=="MAX RARITY" and LocCatalog.STRINGS.get("РЕЛИКВИИ ›")=="RELICS ›"
+	Loc.apply("ru")
+	check(merge_en,"v2.6.0f EN merge counter and labels: MERGE (1/3), MERGE (2/3), MERGE 3→1!, MAX RARITY and RELICS › are present in loc_en with zero Cyrillic and zero px; Loc.apply resets to RU for the remaining flow tests")
+
+	# 5. About: three equal-width buttons under the photo with even gaps and four lower lines kept clear.
+	var about_buttons: Array[Rect2] = [m.ABOUT_ALBUM,m.ABOUT_PROLOGUE,m.ABOUT_CREDITS]
+	var buttons_geom: bool = about_buttons[0]==Rect2(768,338,444,50) and about_buttons[1]==Rect2(768,398,444,50) and about_buttons[2]==Rect2(768,458,444,50)
+	var gap_one: float = about_buttons[1].position.y-about_buttons[0].end.y
+	var gap_two: float = about_buttons[2].position.y-about_buttons[1].end.y
+	buttons_geom = buttons_geom and is_equal_approx(gap_one,gap_two) and gap_one>0.0 and about_buttons[0].position.y>m.PHOTO_FRAME.end.y and about_buttons[0].position.x==m.PHOTO_RECT.position.x and is_equal_approx(about_buttons[0].size.x,m.PHOTO_RECT.size.x)
+	for i: int in 3:
+		buttons_geom = buttons_geom and m.ABOUT_RIGHT.encloses(about_buttons[i]) and not about_buttons[i].intersects(m.PHOTO_FRAME) and not about_buttons[i].intersects(m.PHOTO_RECT)
+		for k: int in range(i+1,3):
+			buttons_geom = buttons_geom and not about_buttons[i].intersects(about_buttons[k])
+	var motto_box := Rect2(768.0,float(m.ABOUT_MOTTO_Y)-19.0,444.0,19.0+ceil(19.0/4.0))
+	var count_box := Rect2(768.0,float(m.ABOUT_COUNT_Y)-17.0,444.0,17.0+ceil(17.0/4.0))
+	var one_box := Rect2(float(m.LEGAL_X),float(m.LEGAL_ONE_Y)-float(m.LEGAL_PX),float(m.LEGAL_W),float(m.LEGAL_PX)+ceil(float(m.LEGAL_PX)/4.0))
+	var two_box := Rect2(float(m.LEGAL_X),float(m.LEGAL_TWO_Y)-float(m.LEGAL_PX),float(m.LEGAL_W),float(m.LEGAL_PX)+ceil(float(m.LEGAL_PX)/4.0))
+	var lower: Array[Rect2] = [motto_box,count_box,one_box,two_box]
+	var lower_ok: bool = true
+	for i: int in 4:
+		lower_ok = lower_ok and m.ABOUT_RIGHT.encloses(lower[i]) and not lower[i].intersects(m.PHOTO_FRAME) and not lower[i].intersects(m.ABOUT_DONATE)
+		for k: int in range(i+1,4):
+			lower_ok = lower_ok and not lower[i].intersects(lower[k])
+		for btn: Rect2 in about_buttons:
+			lower_ok = lower_ok and not lower[i].intersects(btn)
+	var about_src_ok: bool = creator_src.contains("const ABOUT_PROLOGUE := Rect2(768,398,444,50)") and creator_src.contains("button(ABOUT_ALBUM,Loc.tf(\"АЛЬБОМ ЯНЫ (%d/10)\",[album_count()]),CYAN,false,24)") and creator_src.contains("button(ABOUT_PROLOGUE,\"ПРОЛОГ (ИСТОРИЯ)\",GOLD,true,24)") and creator_src.contains("button(ABOUT_CREDITS,\"ФИНАЛЬНЫЕ ТИТРЫ\",GOLD,false,24)") and creator_src.contains("elif ABOUT_PROLOGUE.has_point(p):") and creator_src.contains("start_prologue(Screen.ABOUT)")
+	check(buttons_geom and lower_ok and about_src_ok,"v2.6.0p ABOUT layout: three 444-wide buttons YANA'S ALBUM / PROLOGUE (STORY) / FINAL CREDITS sit at y=338/398/458 with equal 10-pixel gaps below the photo frame, inside ABOUT_RIGHT; all four lower caption and legal boxes stay inside the panel below the buttons with positive gaps and never overlap each other, the photo or the donate button")
+
+	# 6. Real ABOUT flow: the new button launches the Prologue; Skip, Next-through-final, the in-story back button and system Back all return to ABOUT.
+	m.show_screen(m.Screen.HOME)
+	m.press(m.ABOUT_HOME_BOX.get_center())
+	var opened_about: bool = m.screen==m.Screen.ABOUT
+	var credits_gate: bool = not m.final_credits_unlocked() and not bool(m.save.data.stage_stars[29])
+	m.press(m.ABOUT_CREDITS.get_center())
+	credits_gate = credits_gate and m.screen==m.Screen.ABOUT and m.credits==null
+	m.save.data.stage_stars[29] = 1
+	m.press(m.ABOUT_CREDITS.get_center())
+	var credits_replay: bool = m.final_credits_unlocked() and m.screen==m.Screen.CREDITS and m.credits!=null and m.credits.profile and m.credits.TEXT.size()==14 and m.credits.TEXT[13]=="Сделано вместе"
+	m.back()
+	var credits_return: bool = m.screen==m.Screen.ABOUT and m.credits==null
+	check(credits_gate and credits_replay and credits_return,"v2.7.0 ABOUT credits gate: hidden before 5-6, unlocked by stage_stars[29], launches the 14-block family roll and returns to ABOUT")
+	m.press(m.ABOUT_PROLOGUE.get_center())
+	var launch_one: bool = opened_about and m.screen==m.Screen.PROLOGUE and m.prologue_return==m.Screen.ABOUT and m.card==0 and m.prologue_finish_label()=="К ОБ ИГРЕ  ›"
+	m.press(m.PROLOGUE_SKIP.get_center())
+	var skip_ok: bool = m.screen==m.Screen.ABOUT and m.prologue_return==-1 and not m.album.visible
+	m.press(m.ABOUT_PROLOGUE.get_center())
+	var launch_two: bool = m.screen==m.Screen.PROLOGUE and m.prologue_return==m.Screen.ABOUT
+	var guard := 0
+	while m.screen==m.Screen.PROLOGUE and guard<12:
+		m.press(m.PROLOGUE_NEXT.get_center())
+		guard += 1
+	var finish_ok: bool = guard==6 and m.screen==m.Screen.ABOUT and m.prologue_return==-1
+	m.press(m.ABOUT_PROLOGUE.get_center())
+	var launch_three: bool = m.screen==m.Screen.PROLOGUE and m.prologue_return==m.Screen.ABOUT
+	m.press(m.PROLOGUE_BACK.get_center())
+	var menu_button_ok: bool = m.screen==m.Screen.ABOUT and m.prologue_return==-1
+	m.press(m.ABOUT_PROLOGUE.get_center())
+	var launch_four: bool = m.screen==m.Screen.PROLOGUE and m.prologue_return==m.Screen.ABOUT
+	m.back()
+	var system_back_ok: bool = m.screen==m.Screen.ABOUT and m.prologue_return==-1
+	check(launch_one and skip_ok and launch_two and finish_ok and launch_three and menu_button_ok and launch_four and system_back_ok,"v2.6.0p ABOUT prologue replay: clicking PROLOGUE (STORY) starts the Prologue from card 0 with return target ABOUT and the final button label BACK TO ABOUT; Skip, advancing through all six cards to the natural end, the in-story MAIN MENU button and system Back each return exactly to ABOUT and reset prologue_return")
+
+	# 7. Album replay button geometry and wiring.
+	m.show_screen(m.Screen.ABOUT)
+	m.press(m.ABOUT_ALBUM.get_center())
+	await process_frame
+	var album = m.album
+	var entered_album: bool = m.screen==m.Screen.ALBUM and album.visible and album.album_view==-1 and album.scene_tex==null
+	var pb: Rect2 = album.PROLOGUE_BOX
+	var album_geom_ok: bool = pb==Rect2(924,638,308,58) and album.BACK_BOX==Rect2(48,638,260,58) and Rect2(0,0,1280,720).encloses(pb) and is_equal_approx(pb.position.y,album.BACK_BOX.position.y) and is_equal_approx(pb.end.y,album.BACK_BOX.end.y) and is_equal_approx(pb.end.x,1280.0-album.BACK_BOX.position.x) and not pb.intersects(album.BACK_BOX)
+	for i: int in 10:
+		album_geom_ok = album_geom_ok and not pb.intersects(album.card_box(i))
+	var album_src_ok: bool = album_src.contains("signal prologue_requested") and album_src.contains("const PROLOGUE_BOX := Rect2(924,638,308,58)") and album_src.contains("prologue_requested.emit()") and album_src.contains("button(PROLOGUE_BOX,\"ПЕРЕСМОТРЕТЬ ПРОЛОГ ›\",GOLD,true,22)") and menu_src.contains("album.prologue_requested.connect(replay_prologue_from_album,CONNECT_DEFERRED)") and menu_src.contains("func replay_prologue_from_album() -> void:") and menu_src.contains("start_prologue(Screen.ALBUM)") and not album_src.contains("func _process") 
+	check(entered_album and album_geom_ok and album_src_ok,"v2.6.0p ALBUM replay button: PROLOGUE_BOX = Rect2(924,638,308,58) with ПЕРЕСМОТРЕТЬ ПРОЛОГ › (solid gold) mirrors BACK_BOX at the opposite bottom corner; it intersects none of the ten cards or Back, stays inside 1280x720 and emits prologue_requested wired to start_prologue(Screen.ALBUM)")
+
+	# 8. Real ALBUM flow plus backward compatibility of the old boolean start_prologue(true).
+	m.press(album.PROLOGUE_BOX.get_center())
+	await process_frame
+	await process_frame
+	var album_launch: bool = m.screen==m.Screen.PROLOGUE and m.prologue_return==m.Screen.ALBUM and m.card==0 and not album.visible and m.prologue_finish_label()=="К АЛЬБОМУ  ›"
+	m.press(m.PROLOGUE_SKIP.get_center())
+	var album_skip: bool = m.screen==m.Screen.ALBUM and album.visible and album.album_view==-1 and album.scene_tex==null and m.prologue_return==-1
+	m.press(album.PROLOGUE_BOX.get_center())
+	await process_frame
+	await process_frame
+	var album_relaunch: bool = m.screen==m.Screen.PROLOGUE and m.prologue_return==m.Screen.ALBUM
+	m.finish_prologue()
+	await process_frame
+	var album_finish: bool = m.screen==m.Screen.ALBUM and album.visible and album.album_view==-1 and album.scene_tex==null and m.prologue_return==-1
+	m.start_prologue(true)
+	var legacy_launch: bool = m.screen==m.Screen.PROLOGUE and m.prologue_return==m.Screen.MAP and m.prologue_finish_label()=="К МАРШРУТУ!"
+	m.finish_prologue()
+	await process_frame
+	var legacy_return: bool = m.screen==m.Screen.MAP and m.prologue_return==-1
+	m.start_prologue()
+	var default_launch: bool = m.screen==m.Screen.PROLOGUE and m.prologue_return==-1
+	m.finish_prologue()
+	await process_frame
+	var default_return: bool = m.screen==m.Screen.MAP and m.prologue_return==-1 and m.arena==null
+	check(album_launch and album_skip and album_relaunch and album_finish and legacy_launch and legacy_return and default_launch and default_return,"v2.6.0p ALBUM prologue replay and compatibility: clicking the Album button starts the Prologue while the Album hides; Skip and natural finish both return exactly to the ALBUM grid with no texture leak and no battle; legacy start_prologue(true) still returns to MAP and no-argument start_prologue() keeps the automatic return -1 flow for a progressed profile")
+
+	m.queue_free()
+	await process_frame
+	await process_frame
+	clear_dir(folder)
 
 func run() -> void:
 	Loc.locale_override = "ru"
@@ -5125,6 +6826,7 @@ func run() -> void:
 	test_movement()
 	test_input()
 	bench()
+	v260_benchmark()
 	var arena: Node2D = load("res://arena.tscn").instantiate()
 	root.add_child(arena)
 	await process_frame
@@ -5180,8 +6882,26 @@ func run() -> void:
 	regressions(arena)
 	battle_tests(arena)
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(sample))
-	for i: int in 120:
+	# Burn-in: run two full injected-event cycles before the baseline so each GDScript instance
+	# resolves its lazy call caches for natural level-up, barrier and head-eat floating events.
+	for i: int in 720:
+		if i%500==0:
+			arena.sim.mega_charge = 100
+			arena.pilot.mega_pressed = true
+			arena.sim.start_event(1+floori(i/500.0))
+			arena.sim.trails[2+floori(i/500.0)].mass += 1000
+		if i % 150 == 0:
+			arena.touch(1,arena.pilot.boost,true)
+			arena.touch(2,Vector2(200,510),true)
+		if i % 150 == 45:
+			arena.touch(1,arena.pilot.boost,false)
+			arena.touch(2,Vector2(200,510),false)
+		arena.pilot.course = Vector2.from_angle(i*0.02)
 		arena._physics_process(Simulation.DT)
+		# Fill every pre-created floating slot during burn-in; measured frames below add no warm-up events.
+		arena.sim.fx_emit(i%10,Vector2(300.0+(i%16)*40.0,400.0+(i%10)*20.0))
+		if i%5==0:
+			arena.sim.fx_emit((i*3)%10,Vector2(600.0+(i%16)*40.0,500.0+(i%10)*20.0))
 		arena._process(Simulation.DT)
 	var mem: int = OS.get_static_memory_usage()
 	var objects: int = int(Performance.get_monitor(Performance.OBJECT_COUNT))
@@ -5254,5 +6974,49 @@ func run() -> void:
 	await v242_checks()
 	await v243_checks()
 	await v250_checks()
+	await v260_checks()
+	await v260b_float_checks()
+	v260b_loc_checks()
+	v260b_update_checks()
+	v260b_asset_checks()
+	await v260b_menu_checks()
+	await v260p_polish_checks()
+	var variant_a = preload("res://tests/v270_ui_checks.gd").new()
+	variant_a.fixture_dir = fixture_dir
+	variant_a.root = root
+	root.add_child(variant_a)
+	await variant_a.run_checks()
+	passed += variant_a.passed
+	failed += variant_a.failed
+	variant_a.queue_free()
+	await process_frame
+	var v290 = preload("res://tests/v290_checks.gd").new()
+	v290.fixture_dir = fixture_dir
+	v290.root = root
+	root.add_child(v290)
+	await v290.run_checks()
+	passed += v290.passed
+	failed += v290.failed
+	v290.queue_free()
+	await process_frame
+	var v296 = preload("res://tests/v296_checks.gd").new()
+	v296.fixture_dir = fixture_dir
+	v296.root = root
+	root.add_child(v296)
+	await v296.run_checks()
+	passed += v296.passed
+	failed += v296.failed
+	v296.queue_free()
+	await process_frame
+	# v2.9.7 Step B2: Victory Base-task notice <-> Home ДЕЛО #N chip regression gate (8 checks).
+	var v297 = preload("res://tests/v297_checks.gd").new()
+	v297.fixture_dir = fixture_dir
+	v297.root = root
+	root.add_child(v297)
+	await v297.run_checks()
+	passed += v297.passed
+	failed += v297.failed
+	v297.queue_free()
+	await process_frame
 	print("RESULT passed=",passed," failed=",failed)
 	quit(0 if failed==0 and passed==PASSED_EXPECTED else 1)

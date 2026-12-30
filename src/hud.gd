@@ -60,7 +60,41 @@ var drive_plate := Polygon2D.new()
 var drive_back := Polygon2D.new()
 var cause_labels: Array[Label] = []
 
-func setup(input: PilotInput) -> void:
+# One-time off-screen atlas warm-up for radio/banner glyph shapes and punctuation.
+class GlyphWarmup extends Node2D:
+	var text := ""
+	func _draw() -> void:
+		for font_size: int in [18,20,22,24,25,26,28,30,32]:
+			draw_string(ThemeDB.fallback_font,Vector2(0,font_size),text,HORIZONTAL_ALIGNMENT_LEFT,-1,font_size,Color.WHITE)
+
+const GLYPH_WARMUP := "АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯабвгдеёжзийклмнопрстуфхцчшщъыьэюяABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 !?.,:;—–-×+/%·«»()"
+static var glyphs_warmed := false
+var tournament := false
+var tournament_title: Label
+var tournament_titles: Array[Label] = []
+var tournament_alive_title: Label
+var tournament_alive_suffix: Label
+var tournament_banner: Label
+var tournament_value: Readout
+var tournament_box := Rect2()
+var tournament_phase_shown := -1
+var tournament_champion_shown := -2
+var tournament_alive_shown := -1
+var tournament_alive_x := 0.0
+var tournament_digit_width := 17.68
+
+func warm_glyphs_once() -> void:
+	if glyphs_warmed:
+		return
+	glyphs_warmed = true
+	var warm := GlyphWarmup.new()
+	warm.text = GLYPH_WARMUP
+	warm.position = Vector2(-6000,-6000)
+	add_child(warm)
+
+func setup(input: PilotInput, tournament_mode: bool = false, biome: int = 0) -> void:
+	warm_glyphs_once()
+	tournament = tournament_mode
 	pilot = input
 	for i: int in 16:
 		var style := StyleBoxFlat.new()
@@ -189,6 +223,54 @@ func setup(input: PilotInput) -> void:
 	add_child(tutorial_success_label)
 	tutorial_progress.visible = false
 	add_child(tutorial_progress)
+	if tournament:
+		# Pre-shape every possible banner once. The hot loop only toggles visibility.
+		var heading_texts: Array[String] = [Loc.t("КВАНТОВЫЙ ТУРНИР · РАЗГОН"),Loc.t("ОТСЕВ · АРЕНА СЖИМАЕТСЯ"),Loc.t("ФИНАЛ · ЧЕМПИОН АРЕНЫ"),Loc.t("ПОБЕДА! ЧЕМПИОН АРЕНЫ — ТЫ!"),Loc.t("ТУРНИР ЗАВЕРШЁН")]
+		for index: int in heading_texts.size():
+			var heading := Label.new()
+			heading.text = heading_texts[index]
+			heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			heading.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+			heading.add_theme_font_size_override("font_size",23)
+			heading.add_theme_color_override("font_color",GOLD)
+			heading.add_theme_color_override("font_outline_color",INK)
+			heading.add_theme_constant_override("outline_size",4)
+			heading.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			heading.visible = index==0
+			add_child(heading)
+			tournament_titles.append(heading)
+		tournament_title = tournament_titles[0]
+		tournament_alive_title = Label.new()
+		tournament_alive_title.text = Loc.t("ОСТАЛОСЬ:")
+		tournament_alive_title.add_theme_font_size_override("font_size",25)
+		tournament_alive_title.add_theme_color_override("font_color",Color.WHITE)
+		tournament_alive_title.add_theme_color_override("font_outline_color",INK)
+		tournament_alive_title.add_theme_constant_override("outline_size",4)
+		tournament_alive_title.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		add_child(tournament_alive_title)
+		tournament_alive_suffix = Label.new()
+		tournament_alive_suffix.text = "/ 15"
+		tournament_alive_suffix.add_theme_font_size_override("font_size",25)
+		tournament_alive_suffix.add_theme_color_override("font_color",GOLD)
+		tournament_alive_suffix.add_theme_color_override("font_outline_color",INK)
+		tournament_alive_suffix.add_theme_constant_override("outline_size",4)
+		tournament_alive_suffix.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		add_child(tournament_alive_suffix)
+		tournament_value = Readout.new(2,0.68,Color.WHITE,true)
+		add_child(tournament_value)
+		tournament_banner = Label.new()
+		tournament_banner.text = Loc.tf("КВАНТОВЫЙ ТУРНИР · %s",[Loc.t(Mission.BIOME[clampi(biome,0,4)])])
+		tournament_banner.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		tournament_banner.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		tournament_banner.add_theme_font_size_override("font_size",29)
+		tournament_banner.add_theme_color_override("font_color",GOLD)
+		tournament_banner.add_theme_color_override("font_outline_color",Color("041127"))
+		tournament_banner.add_theme_constant_override("outline_size",8)
+		tournament_banner.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		add_child(tournament_banner)
+		tournament_alive_title.visible = false
+		tournament_alive_suffix.visible = false
+		tournament_value.modulate.a = 0.0
 	elapsed = Time.get_ticks_usec()
 
 func set_tutorial(step: int, progress: int, success: bool) -> void:
@@ -218,7 +300,9 @@ func layout(bounds: Rect2) -> void:
 	growth.position = safe.position+Vector2(26,87)
 	for notice: Label in notices:
 		notice.position = safe.get_center()-Vector2(210,160)
-	drive.position = safe.position+Vector2(388,86)
+	# Overdrive never shares the coin/tournament corridor: Campaign keeps it right of the
+	# coin plate and under the top band; Tournament parks it in the free row below coins.
+	drive.position = safe.position+(Vector2(276,118) if tournament else Vector2(420,46))
 	drive_plate.position = drive.position+Vector2(-8,-8)
 	drive_back.position = drive_plate.position+Vector2(2,2)
 	score.position = safe.position + Vector2(178, 70)
@@ -242,6 +326,28 @@ func layout(bounds: Rect2) -> void:
 	tutorial_success_label.position = tutorial_box.position+Vector2(64,16)
 	tutorial_success_label.size = Vector2(tutorial_box.size.x-76,28)
 	tutorial_progress.position = tutorial_box.position+Vector2(tutorial_box.size.x-42,20)
+	if tournament:
+		# 1280x720: absolute x=418..966 (548 px), clear of the coin plate on the left and
+		# ending 38 px before the radar frame. On narrower safe areas stop at radar.x - 86.
+		var left_limit: float = safe.position.x+410.0
+		var right_limit: float = radar.x-86.0
+		var tw: float = maxf(1.0,minf(548.0,right_limit-left_limit))
+		tournament_box = Rect2(left_limit,safe.position.y+7.0,tw,66.0)
+		for heading: Label in tournament_titles:
+			heading.position = Vector2(tournament_box.position.x,tournament_box.position.y+2.0)
+			heading.size = Vector2(tw,30.0)
+		var font: Font = ThemeDB.fallback_font
+		var prefix_w: float = font.get_string_size(tournament_alive_title.text,HORIZONTAL_ALIGNMENT_LEFT,-1,25).x
+		var suffix_w: float = font.get_string_size(tournament_alive_suffix.text,HORIZONTAL_ALIGNMENT_LEFT,-1,25).x
+		var shown_digits: int = 2 if tournament_alive_shown>=10 else 1
+		var total_w: float = prefix_w+10.0+shown_digits*tournament_digit_width+10.0+suffix_w
+		tournament_alive_x = tournament_box.get_center().x-total_w*0.5
+		tournament_alive_title.position = Vector2(tournament_alive_x,tournament_box.position.y+34.0)
+		tournament_value.position = Vector2(tournament_alive_x+prefix_w+10.0,tournament_box.position.y+50.0)
+		tournament_alive_suffix.position = Vector2(tournament_value.position.x+shown_digits*tournament_digit_width+10.0,tournament_box.position.y+34.0)
+		tournament_banner.position = Vector2(safe.position.x-20.0,safe.position.y+112.0)
+		tournament_banner.size = Vector2(safe.size.x+40.0,48.0)
+		tournament_alive_shown = -1
 	queue_redraw()
 
 func panel(box: Rect2, tint: Color, edge: Color) -> void:
@@ -258,6 +364,9 @@ func _draw() -> void:
 	if not pilot:
 		return
 	style_cursor = 0
+	if tournament:
+		var edge: Color = GOLD if tournament_phase_shown==Simulation.TournamentPhase.FINAL else (Color("ff8d68") if tournament_phase_shown==Simulation.TournamentPhase.ELIMINATION else CYAN)
+		panel(tournament_box,Color("061129ef"),edge)
 	var corner: Vector2 = safe.position + Vector2(16, 30)
 	panel(Rect2(corner, Vector2(245, 80)), INK, Color("257d98"))
 	caption(corner+Vector2(7,41),43,"УР.",22,Color.WHITE)
@@ -352,7 +461,58 @@ func report_ram(amount: int) -> void:
 	if amount>0:
 		ram.show_number(mini(amount,999))
 
+func tournament_title_for(sim: Simulation) -> String:
+	match sim.tournament_phase:
+		Simulation.TournamentPhase.RUSH:
+			return Loc.t("КВАНТОВЫЙ ТУРНИР · РАЗГОН")
+		Simulation.TournamentPhase.ELIMINATION:
+			return Loc.t("ОТСЕВ · АРЕНА СЖИМАЕТСЯ")
+		Simulation.TournamentPhase.FINAL:
+			return Loc.t("ФИНАЛ · ЧЕМПИОН АРЕНЫ")
+		Simulation.TournamentPhase.WON:
+			return Loc.t("ПОБЕДА! ЧЕМПИОН АРЕНЫ — ТЫ!")
+		_: return Loc.t("ТУРНИР ЗАВЕРШЁН")
+
+func tournament_title_index(sim: Simulation) -> int:
+	match sim.tournament_phase:
+		Simulation.TournamentPhase.RUSH:
+			return 0
+		Simulation.TournamentPhase.ELIMINATION:
+			return 1
+		Simulation.TournamentPhase.FINAL:
+			return 2
+		Simulation.TournamentPhase.WON:
+			return 3
+		_: return 4
+
+func refresh_tournament(sim: Simulation) -> void:
+	if not tournament:
+		return
+	if sim.tournament_phase!=tournament_phase_shown or (sim.tournament_phase==Simulation.TournamentPhase.FINAL and sim.arena_champion!=tournament_champion_shown):
+		tournament_phase_shown = sim.tournament_phase
+		tournament_champion_shown = sim.arena_champion
+		var next_heading: Label = tournament_titles[tournament_title_index(sim)]
+		if next_heading!=tournament_title:
+			tournament_title.visible = false
+			next_heading.visible = true
+			tournament_title = next_heading
+		queue_redraw()
+	var show_alive: bool = sim.tournament_phase>=Simulation.TournamentPhase.ELIMINATION
+	tournament_alive_title.visible = show_alive
+	tournament_alive_suffix.visible = show_alive
+	tournament_value.modulate.a = 1.0 if show_alive else 0.0
+	if show_alive:
+		tournament_value.show_number(sim.alive)
+	var count: int = sim.alive
+	var digits: int = 2 if count>=10 else 1
+	if count!=tournament_alive_shown:
+		tournament_alive_shown = count
+		tournament_alive_suffix.position.x = tournament_value.position.x+digits*tournament_digit_width+10.0
+	tournament_banner.visible = sim.tick<150
+	tournament_banner.modulate.a = clampf(float(150-sim.tick)/40.0,0.0,1.0)
+
 func refresh(sim: Simulation) -> void:
+	refresh_tournament(sim)
 	drive.modulate.a = 1 if sim.overdrive>=2 else 0
 	drive_plate.modulate.a = drive.modulate.a
 	drive_back.modulate.a = drive.modulate.a
@@ -381,9 +541,10 @@ func refresh(sim: Simulation) -> void:
 	fuel.scale.x = maxf(0.001,sim.energy)
 	fuel.modulate = CYAN if sim.boosting else GOLD
 	for i: int in dots.size():
-		if i>=sim.actors:
+		if i>=sim.actors or not sim.is_active(i):
 			dots[i].modulate.a = 0
 			continue
+		dots[i].modulate.a = 1
 		dots[i].position = radar - Vector2(67,67) + sim.trails[i].body[0] * (134.0/Simulation.WORLD)
 	if not debug_hud:
 		return

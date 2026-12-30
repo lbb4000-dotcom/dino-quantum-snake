@@ -24,7 +24,10 @@ var governor := preload("res://src/frame_governor.gd").new()
 var weather := preload("res://src/season_manager.gd").new()
 var hat := Sprite2D.new()
 var season_mode := 0
-var dust := Node2D.new()
+var tournament_mode := false
+var arena_biome := 0
+var last_tournament_phase := -1
+var dust := MultiMeshInstance2D.new()
 var options: Dictionary = {}
 var settings := preload("res://src/settings_view.gd").new()
 var pilot := PilotInput.new()
@@ -91,7 +94,7 @@ func dye(node: CanvasItem,flip: bool) -> void:
 
 func _ready() -> void:
 	Engine.max_fps = 60
-	sim = Simulation.new(seed_value,Simulation.GEMS,sector,stage,profile,titan_mode)
+	sim = Simulation.new(seed_value,Simulation.GEMS,sector,stage,profile,titan_mode,tournament_mode,arena_biome)
 	add_child(boundary)
 	for i: int in 4:
 		var side := Polygon2D.new()
@@ -109,20 +112,35 @@ func _ready() -> void:
 		rim.z_index = 2
 		boundary.add_child(rim)
 		rims.append(rim)
+	var dust_mesh := MultiMesh.new()
+	var dust_quad := QuadMesh.new()
+	dust_quad.size = Vector2(96,96)
+	dust_mesh.transform_format = MultiMesh.TRANSFORM_2D
+	dust_mesh.use_colors = true
+	dust_mesh.mesh = dust_quad
+	dust_mesh.instance_count = 60
+	dust.multimesh = dust_mesh
+	dust.texture = preload("res://assets/arena/gem.svg")
+	var dust_mat := ShaderMaterial.new()
+	dust_mat.shader = preload("res://src/upright.gdshader")
+	dust.material = dust_mat
 	add_child(dust)
+	var dust_tint: Color = Mission.TINT[sim.arena_biome if tournament_mode else maxi(sector,0)]
 	for i: int in 60:
-		var speck := Sprite2D.new()
-		speck.texture = preload("res://assets/arena/gem.svg")
-		speck.position = Vector2((i*643)%4100,(i*509)%4120)
-		speck.scale = Vector2.ONE*(0.14+(i%3)*0.07)
-		speck.modulate = Mission.TINT[maxi(0,sector)]
-		speck.modulate.a = 0.28
-		dust.add_child(speck)
+		dust_mesh.set_instance_transform_2d(i,Transform2D(0.0,Vector2.ONE*(0.14+(i%3)*0.07),0.0,Vector2((i*643)%4100,(i*509)%4120)))
+		dust_mesh.set_instance_color(i,Color(dust_tint.r,dust_tint.g,dust_tint.b,0.28))
 	if sector>=0:
 		mission_view = MissionView.new()
 		add_child(mission_view)
 	if music:
-		music.battle(sector,false)
+		if tournament_mode:
+			if arena_biome==4:
+				music.select(MusicRack.Track.FINAL)
+			else:
+				music.battle(arena_biome,false)
+		else:
+			music.battle(sector,false)
+	last_tournament_phase = sim.tournament_phase if tournament_mode else -1
 	if options.is_empty():
 		options = SaveManager.new().blank().settings
 		options.music_volume = music.volume if music else 0.85
@@ -154,6 +172,10 @@ func _ready() -> void:
 	sparks = batch(preload("res://assets/arena/gem.svg"), Vector2(18,18), Simulation.SPARKS, true)
 	add_child(effects)
 	effects.setup_field(sim)
+	# Warm the pending-event drain path once, then hide the warmed floating texts before play.
+	sim.fx_emit(0,Simulation.CENTER)
+	effects.drain_floats(sim)
+	effects.warm_floats()
 	var overlay := CanvasLayer.new()
 	add_child(overlay)
 	overlay.add_child(weather)
@@ -164,7 +186,7 @@ func _ready() -> void:
 	overlay.add_child(hud)
 	guide.hide()
 	overlay.add_child(guide)
-	hud.setup(pilot)
+	hud.setup(pilot,tournament_mode,arena_biome)
 	overlay.add_child(battle)
 	if mission_view:
 		mission_view.setup(sim.mission,overlay,batch(preload("res://assets/arena/plate.svg"),Vector2(33,45),36))
@@ -245,7 +267,7 @@ func tutorial_update() -> void:
 
 func _draw() -> void:
 	var arena := Rect2(0,0,Simulation.WORLD,Simulation.WORLD)
-	draw_texture_rect(TILES[maxi(sector,0)], arena, true)
+	draw_texture_rect(TILES[sim.arena_biome if tournament_mode else maxi(sector,0)], arena, true)
 	draw_rect(arena.grow(-16), Color("621334"), false, 32)
 	draw_rect(arena.grow(-30), Color("ff3765"), false, 7)
 	draw_rect(arena.grow(-40), Color("ffb559"), false, 2)
@@ -290,6 +312,7 @@ func apply_settings() -> void:
 func freeze(value: bool) -> void:
 	settings.dragging = -1
 	if not value:
+		task_open = false
 		settings.hide()
 		guide.hide()
 	governor.reset()
@@ -299,7 +322,10 @@ func freeze(value: bool) -> void:
 	battle.visible = not value
 	if mission_view:
 		mission_view.panel.visible = not value
-		mission_view.task_card.visible = value and task_open
+		if not value:
+			mission_view.task_card.visible = false
+		else:
+			mission_view.task_card.visible = task_open
 	if music:
 		music.ducked = value
 	pilot.cancel()
@@ -327,7 +353,7 @@ func back() -> void:
 	elif task_open:
 		close_task()
 	elif hud.paused:
-		request_exit()
+		freeze(false)
 	else:
 		freeze(true)
 
@@ -457,6 +483,10 @@ func _physics_process(_dt: float) -> void:
 	sim.cam_center = camera.position
 	sim.cam_half = half_view()
 	sim.step(pilot.course,pilot.boost_id != -1 or Input.is_physical_key_pressed(KEY_SPACE),pilot.mega_pressed)
+	if tournament_mode and sim.tournament_phase!=last_tournament_phase:
+		last_tournament_phase = sim.tournament_phase
+		if sim.tournament_phase==Simulation.TournamentPhase.FINAL and music:
+			music.select(MusicRack.Track.BOSS)
 	hitstop = sim.hitstop_req
 	zoom_punch = maxf(zoom_punch,sim.zoom_punch_req)
 	shake = maxf(shake,sim.shake_req)
@@ -480,6 +510,10 @@ func _physics_process(_dt: float) -> void:
 		sound.vibe(140)
 	if sim.mission and sim.mission.phase==Mission.Phase.BURST and sim.mission.final_ticks==84:
 		sound.vibe(170)
+	if sim.tournament_won and finished.has_connections():
+		ended = true
+		finished.emit(true)
+		return
 	if not sim.mission and sim.crashes and finished.has_connections():
 		ended = true
 		finished.emit(false)
@@ -526,7 +560,7 @@ func _process(_dt: float) -> void:
 			if previous!=governor.quality:
 				apply_quality()
 			weather.advance(_dt,rpg.high)
-		paint()
+		paint(_dt)
 		hud.refresh(sim)
 		battle.refresh(sim,camera.position,zoom_level)
 
@@ -567,7 +601,7 @@ func sync_crystals() -> void:
 func half_view() -> Vector2:
 	return get_viewport_rect().size * 0.5 / zoom_level + Vector2(96,96)
 
-func paint() -> void:
+func paint(dt: float = 0.0) -> void:
 	var bounds: Vector2 = half_view()
 	var nh: int = 0
 	var n: int = 0
@@ -577,7 +611,7 @@ func paint() -> void:
 		rims[i].position = walls[i].position+Vector2.DOWN.rotated(walls[i].rotation)*sim.edge
 		rims[i].modulate.a = (0.76+0.24*sin(sim.tick*0.2)) if sim.edge>32 else 0
 	dust.position = (camera.position-Simulation.CENTER)*0.27
-	effects.paint(sim,zoom_level)
+	effects.paint(sim,zoom_level,dt)
 	rpg.paint(sim)
 	if mission_view:
 		mission_view.paint(sim,sim.mission,hud.safe,hud.radar,zoom_level)
@@ -592,8 +626,10 @@ func paint() -> void:
 	face.modulate = Color.WHITE
 	face.modulate.a = 0.56 + 0.44 * absf(sin(sim.tick*0.15)) if player.grace > 0 else 1.0
 	for i: int in range(1, sim.actors):
+		if sim.eliminated[i]:
+			continue
 		var s: Trail = sim.trails[i]
-		var color: Color = Color("ff672d") if s.burn and sim.tick%12<7 else FOES[i % FOES.size()]
+		var color: Color = Color("ff672d") if s.burn and sim.tick%12<7 else (Color("ffd84f") if i==sim.arena_champion else FOES[i % FOES.size()])
 		var d: Vector2 = (s.body[0]-camera.position).abs()
 		if d.x <= bounds.x and d.y <= bounds.y:
 			RenderingServer.multimesh_instance_set_transform_2d(heads.get_rid(),nh,Transform2D(s.angle,Vector2.ONE*s.girth,0.0,s.body[0]))

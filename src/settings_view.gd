@@ -161,7 +161,7 @@ func _draw() -> void:
 		draw_circle(knob,17,c)
 		draw_circle(knob,9,INK)
 	var values := ["Вкл" if opt.vibration else "Выкл","Куда нажал — туда летит" if opt.tap else "Плавающий джойстик",GRAPHICS[opt.graphics_mode],SEASON.NAMES[opt.season_mode],"Вкл" if opt.debug_hud else "Выкл",language_value()]
-	for i: int in range(1,6):
+	for i: int in range(0,6):
 		var r := toggle(i)
 		var c := GOLD if i==3 else CYAN
 		if i==5 and in_battle:

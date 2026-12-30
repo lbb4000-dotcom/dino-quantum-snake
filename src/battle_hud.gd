@@ -250,6 +250,10 @@ func update_rank(sim: Simulation) -> void:
 		item.modulate.a = 0
 	for i: int in 5:
 		var index: int = sim.ranks[i]
+		if index<0 or index>=sim.actors or not sim.is_active(index):
+			points[i].modulate.a = 0
+			continue
+		points[i].modulate.a = 1
 		names[index].position = bounds.position+Vector2(59,120+28*i)
 		names[index].modulate.a = 1
 		points[i].show_number(mini(9999,sim.trails[index].mass))
@@ -300,8 +304,10 @@ func refresh(sim: Simulation, cam: Vector2, zoom: float) -> void:
 	glitch.modulate.a = 0.65+0.35*sin(sim.tick*1.6) if sim.glitch_ticks else 0
 	courier_mark.position = map_origin+sim.courier_pos*(134.0/ArenaPowers.WORLD)
 	courier_mark.modulate.a = 1 if sim.courier_ticks else 0
-	lead.modulate.a = 0.0 if campaign else 1.0
-	lead.position = map_origin+sim.trails[sim.ranks[0]].body[0]*(134.0/Simulation.WORLD)-Vector2(0,8)
+	var leader: int = sim.arena_champion if sim.arena_champion>=0 else sim.ranks[0]
+	lead.modulate.a = 0.0 if campaign or leader<0 or not sim.is_active(leader) else 1.0
+	if lead.modulate.a>0.0:
+		lead.position = map_origin+sim.trails[leader].body[0]*(134.0/Simulation.WORLD)-Vector2(0,8)
 	var event_active: bool = sim.event!=0
 	mark.modulate.a = 0.72+0.28*beat if event_active else 0.0
 	mark.position = map_origin+sim.event_pos*(134.0/Simulation.WORLD)

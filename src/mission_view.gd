@@ -17,6 +17,18 @@ class HelpBadge extends Node2D:
 
 const BIOME_SHORT: Array[String] = ["ДЖУНГЛИ","КАНЬОН","ЛЁД","БУРИ","ЦИТАДЕЛЬ"]
 const TITANS: Array[Texture2D] = [preload("res://assets/arena/boss1.svg"),preload("res://assets/arena/boss2.svg"),preload("res://assets/arena/boss3.svg"),preload("res://assets/arena/boss4.svg"),preload("res://assets/arena/boss5.svg")]
+# Batch 5 owner portraits used for rescued hatchlings. Boss battle silhouettes above stay unchanged.
+const DINO_ART: Array[Texture2D] = [
+	preload("res://assets/ui/dino/dino_00_raptor.webp"),preload("res://assets/ui/dino/dino_01_spino.webp"),
+	preload("res://assets/ui/dino/dino_02_mosa.webp"),preload("res://assets/ui/dino/dino_03_ptera.webp"),
+	preload("res://assets/ui/dino/dino_04_trex.webp"),preload("res://assets/ui/dino/dino_05_trice.webp"),
+	preload("res://assets/ui/dino/dino_06_ankylo.webp"),preload("res://assets/ui/dino/dino_07_stego.webp"),
+	preload("res://assets/ui/dino/dino_08_brachio.webp"),preload("res://assets/ui/dino/dino_09_diplo.webp")]
+const HATCHLING_SIZE := 60.0
+const HEART_SIZE := 32.0
+const HEART_X := 36.0
+const HEART_STEP := 34.0
+const HEART_Y := 136.0
 const RING := preload("res://assets/arena/halo.svg")
 const SPARK := preload("res://assets/arena/gem.svg")
 var body_mesh: MultiMesh
@@ -58,6 +70,7 @@ var points := Readout.new(3,0.64,Color.WHITE,true)
 var countdown: Label
 var objective: Label
 var boss_title: Label
+var stage_label: Label
 var biome_label: Label
 var start_banner: Label
 var alert := Node2D.new()
@@ -156,9 +169,7 @@ func setup(m: Mission, canvas: Node, mesh: MultiMesh) -> void:
 	portal.hframes = 4
 	portal.frame = 1
 	halo = sprite(self,RING,112,Color("ffcc36"))
-	baby = sprite(self,preload("res://assets/arena/dinos.svg"),820,Color.WHITE)
-	baby.hframes = 10
-	baby.frame = 5+m.sector
+	baby = sprite(self,DINO_ART[5+m.sector],HATCHLING_SIZE,Color.WHITE)
 	shrink = label(panel,"АРЕНА СУЖАЕТСЯ!",Vector2.ZERO,32,Color("ff9262"))
 	aura = sprite(self,RING,260,Color("ff1c36"))
 	titan = sprite(self,TITANS[m.sector],192 if m.sector==4 else 158,Color.WHITE)
@@ -175,11 +186,13 @@ func setup(m: Mission, canvas: Node, mesh: MultiMesh) -> void:
 	panel.add_child(help_frame)
 	prev_lives = m.max_lives
 	for i: int in m.max_lives:
-		var life := sprite(panel,preload("res://assets/arena/heart.svg"),37,Color.WHITE)
-		life.position = Vector2(45+40*i,136)
+		var life := sprite(panel,preload("res://assets/arena/heart.svg"),HEART_SIZE,Color.WHITE)
+		life.position = Vector2(HEART_X+HEART_STEP*i,HEART_Y)
 		lives.append(life)
-	label(panel,str(m.sector+1)+"-"+str(m.stage+1),Vector2(236,120),23,Color("76fdf1"))
-	biome_label = label(panel,BIOME_SHORT[m.sector],Vector2(150,127),12,Color("ffd76a"))
+	# Compact two-line identification to the right of the hearts: the longest RU biome
+	# fits the 100 px gap before the "?" badge even with all five Titan Aegis hearts.
+	stage_label = label(panel,str(m.sector+1)+"-"+str(m.stage+1),Vector2(196,108),21,Color("76fdf1"))
+	biome_label = label(panel,BIOME_SHORT[m.sector],Vector2(196,139),11,Color("ffd76a"))
 	start_banner = label(panel,Loc.tf("СЕЗОН %d · %s — %d-%d",[m.sector+1,Loc.t(Mission.BIOME[m.sector]),m.sector+1,m.stage+1]),Vector2(0,34),26,Color("fff1c2"))
 	start_banner.size = Vector2(1280,40)
 	start_banner.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -283,7 +296,7 @@ func layout_task(safe: Rect2) -> void:
 	var fit: float = minf(safe.size.x/1280.0,safe.size.y/720.0)
 	task_card.scale = Vector2.ONE*fit
 	task_card.position = safe.get_center()-Vector2(640,360)*fit
-	task_hit = Rect2(safe.position+Vector2(16,202),Vector2(292,190))
+	task_hit = Rect2(safe.position+GOALS_PANEL.position,GOALS_PANEL.size)
 
 func task_button_rect() -> Rect2:
 	return Rect2(task_card.position+TASK_BUTTON.position*task_card.scale,TASK_BUTTON.size*task_card.scale)

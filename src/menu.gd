@@ -7,7 +7,15 @@ const FX_COUNT := 60
 const FACES := RadioFeed.FACES
 const NAMES := ["Техно-Гений Леонид","Командир Артём","Яна","Тёма-Щит","Доктор Екатерина","Тихомир","Профессор Ирина"]
 const BOOK = preload("res://src/comic_book.gd")
-const DINO_ATLAS := preload("res://assets/arena/dinos.svg")
+# Batch 5 owner boss portraits for the five biome cards on the campaign map.
+const BOSS_ART := [
+	preload("res://assets/ui/bosses/boss_0_raptor.webp"),preload("res://assets/ui/bosses/boss_1_spino.webp"),
+	preload("res://assets/ui/bosses/boss_2_mosa.webp"),preload("res://assets/ui/bosses/boss_3_ptera.webp"),
+	preload("res://assets/ui/bosses/boss_4_rex.webp")]
+const CROWN_ART := preload("res://assets/ui/arena_crown.webp")
+const MAP_BOSS_SIDE := 144.0
+const MAP_BOSS_LOCKED := Color(0.20,0.26,0.36,0.72)
+const STAGES_TITAN_HINT := "Выбирай этап, а режим Титана переключай справа"
 const STORIES := BOOK.CHAPTERS
 const DEFEAT := BOOK.ENDING
 var settings := preload("res://src/settings_view.gd").new()
@@ -22,6 +30,7 @@ const REWARDS := Rect2(568,611,162,73)
 const HELP := Rect2(738,611,168,73)
 const EXIT := Rect2(1090,611,147,73)
 const SHOP := Rect2(354,580,236,76)
+const HANGAR_BACK := Rect2(812,44,184,54)
 const NEXT := Rect2(606,580,616,76)
 const BACK := Rect2(48,580,290,76)
 const PROLOGUE_BOX := Rect2(342,584,206,66)
@@ -61,7 +70,11 @@ const SEASON_FOCUS: Array[Vector2] = [Vector2(0.5,0.5),Vector2(0.5,0.5),Vector2(
 const SEASON_BAND := Rect2(0,582,1280,138)
 const SEASON_KEN_ZOOM := 1.05
 const SEASON_KEN_PAN := Vector2.ZERO
+# Dense navy veils for menu artwork: the picture stays visible while text and panels keep contrast.
+const VEIL_SOFT := Color(0.024,0.055,0.135,0.80)
+const VEIL_DEEP := Color(0.024,0.055,0.135,0.82)
 var screen: int = Screen.HOME
+var result_biome: int = 0
 var sector := 0
 var card := 0
 var weather := preload("res://src/season_manager.gd").new()
@@ -96,6 +109,7 @@ var comic_tween: Tween
 var alarm_flash := 0.0
 var alarm_tween: Tween
 var base_hub: BaseHub
+var park_screen: ParkScreen
 var scene_art: Texture2D
 var scene_path := ""
 var scene_zoom := 1.0
@@ -110,7 +124,7 @@ var base_task := -1
 var played_titan := false
 var base_task_notice := ""
 var mode_notice := ""
-var prologue_from_map := false
+var prologue_return: int = -1
 var guide_clock := 0.0
 var guide_style := StyleBoxFlat.new()
 var _lang_mode := ""
@@ -140,6 +154,10 @@ func _ready() -> void:
 	updater.status_changed.connect(queue_redraw)
 	add_child(music)
 	add_child(sound)
+	park_screen = ParkScreen.new()
+	park_screen.setup(save,sound)
+	park_screen.navigation_requested.connect(park_navigate)
+	add_child(park_screen)
 	fx_pos.resize(FX_COUNT)
 	fx_vel.resize(FX_COUNT)
 	fx_ttl.resize(FX_COUNT)
@@ -153,6 +171,7 @@ func _ready() -> void:
 	album.audio = sound
 	add_child(album)
 	album.exit_requested.connect(close_album,CONNECT_DEFERRED)
+	album.prologue_requested.connect(replay_prologue_from_album,CONNECT_DEFERRED)
 	stage_skins()
 	add_child(earned)
 	for j: int in 3:
@@ -182,6 +201,15 @@ func layout() -> void:
 	if base_hub:
 		base_hub.position = origin
 		base_hub.scale = Vector2.ONE*factor
+	if park_screen:
+		park_screen.position = origin
+		park_screen.scale = Vector2.ONE*factor
+
+func park_navigate(destination: StringName) -> void:
+	if destination == &"home":
+		show_screen(Screen.HOME)
+	elif destination == &"base":
+		show_screen(Screen.BASE)
 
 func season_changed() -> void:
 	weather.configure(save.data.settings.season_mode)
@@ -225,7 +253,29 @@ func scene_index_for(where: int) -> int:
 			return SEASON_SCENES[clampi(sector,0,4)]
 		Screen.FINAL:
 			return 7
+	return atmosphere_scene(where)
+
+# Lazy artwork index for secondary menu screens; -1 keeps the plain deep-blue backdrop.
+func atmosphere_scene(where: int) -> int:
+	match where:
+		Screen.HANGAR:
+			return 0
+		Screen.BASE, Screen.TROPHIES, Screen.STARS, Screen.PILOT, Screen.CREATOR, Screen.ABOUT, Screen.HELP, Screen.SETTINGS:
+			return 0
+		Screen.MAP:
+			return 3
+		Screen.STAGES, Screen.TASK, Screen.VICTORY, Screen.RETRY:
+			return SEASON_SCENES[clampi(sector,0,4)]
+		Screen.RESULTS:
+			var biome: int = result_biome if bool(payout.get("tournament",false)) else sector
+			return SEASON_SCENES[clampi(biome,0,4)]
 	return -1
+
+func atmosphere_veil(where: int) -> Color:
+	match where:
+		Screen.STAGES, Screen.TASK, Screen.VICTORY, Screen.RETRY, Screen.RESULTS:
+			return VEIL_SOFT
+	return VEIL_DEEP
 
 func load_scene(index: int) -> void:
 	if index<0:
@@ -282,6 +332,8 @@ func options_changed() -> void:
 	_lang_mode = Loc.mode
 	if language_changed and base_hub:
 		base_hub.rebuild_texts()
+	if language_changed and park_screen:
+		park_screen.rebuild_texts()
 	tap = opt.tap
 	debug_hud = opt.debug_hud
 	sound.volume = opt.sfx_volume
@@ -306,8 +358,15 @@ func show_screen(where: int) -> void:
 	weather.visible = where==Screen.SETTINGS
 	if where==Screen.HOME:
 		base_hub.activate()
+		# Quiet launch update check: only on the real desktop/mobile client, once per session.
+		updater.check_silent()
 	else:
 		base_hub.deactivate()
+	if park_screen:
+		if where==Screen.PARK:
+			park_screen.activate()
+		else:
+			park_screen.deactivate()
 	refresh_scene()
 	if where==Screen.SETTINGS:
 		settings.open(save.data.settings,music,sound)
@@ -337,20 +396,23 @@ func show_screen(where: int) -> void:
 			track = MusicRack.Track.START
 		elif where==Screen.FINAL or where==Screen.CREDITS:
 			track = MusicRack.Track.CREDITS
-		elif where==Screen.RETRY or (where==Screen.RESULTS and payout.get("dead",false)):
+		elif where==Screen.RETRY or (where==Screen.RESULTS and (payout.get("dead",false) or (payout.get("tournament",false) and not payout.get("arena_won",false)))):
 			track = MusicRack.Track.FAIL
 		elif where==Screen.VICTORY:
 			track = MusicRack.Track.JINGLE_BOSS if stage==5 else MusicRack.Track.JINGLE_WIN
 		elif where==Screen.RESULTS:
-			track = MusicRack.Track.JINGLE_ARENA
+			track = MusicRack.Track.JINGLE_WIN if payout.get("arena_won",false) else MusicRack.Track.JINGLE_ARENA
 		music.select(track,where in [Screen.VICTORY,Screen.RETRY,Screen.RESULTS])
 	music.hold = false
 	if where==Screen.PILOT:
 		page = mini(1,(save.data.pilot_level-1)/10)
 	if sequence and sequence.is_valid():
 		sequence.kill()
-	if where not in [Screen.VICTORY,Screen.FINAL]:
+	var arena_victory: bool = where==Screen.RESULTS and bool(payout.get("arena_won",false))
+	if where not in [Screen.VICTORY,Screen.FINAL] and not arena_victory:
 		stop_fireworks()
+	if arena_victory:
+		celebrate_fireworks(4)
 	star_parade_active = false
 	earned.visible = where==Screen.VICTORY or where==Screen.FINAL
 	if earned.visible:
@@ -404,6 +466,9 @@ func play(number: int) -> void:
 	arena.sector = number
 	arena.stage = stage
 	arena.titan_mode = played_titan
+	arena.tournament_mode = number<0
+	var run_index: int = int(save.data.stats.runs)
+	arena.arena_biome = run_index%5 if arena.tournament_mode else clampi(number,0,4)
 	arena.profile = PROFILE.new(save.data)
 	arena.choices_enabled = true
 	arena.tutorial_enabled = number==0 and stage==0 and not bool(save.data.tutorial_done)
@@ -442,7 +507,10 @@ func home() -> void:
 func quit_battle() -> void:
 	if not arena:
 		return
-	if sector<0 and arena.sim.tick>=1200:
+	# Walking out of the Tournament is never a result: no settle, cups, coins or XP.
+	if arena.tournament_mode:
+		home()
+	elif sector<0 and arena.sim.tick>=1200:
 		result(false)
 	else:
 		home()
@@ -450,6 +518,10 @@ func quit_battle() -> void:
 func result(won: bool) -> void:
 	if arena==null:
 		return
+	if arena.tournament_mode:
+		result_biome = arena.arena_biome
+	else:
+		result_biome = clampi(sector,0,4)
 	store_options()
 	payout = save.settle(arena.sim,won,not won and arena.sim.crashes>0)
 	leave()
@@ -465,23 +537,44 @@ func result(won: bool) -> void:
 	else:
 		show_screen(Screen.RETRY)
 
-func start_prologue(from_map: bool = false) -> void:
+func start_prologue(from: Variant = false) -> void:
 	sector = 0
 	stage = 0
 	card = 0
 	comic_shift = 0.0
 	alarm_flash = 0.0
-	prologue_from_map = from_map
+	# Backward compatible with the old boolean flag: start_prologue(true) still returns to MAP,
+	# start_prologue(false) is the automatic launch flow. An explicit Screen id returns there.
+	if from is bool:
+		prologue_return = Screen.MAP if bool(from) else -1
+	elif from is int:
+		prologue_return = int(from)
+	else:
+		prologue_return = -1
 	show_screen(Screen.PROLOGUE)
 	slide_comic()
+
+func replay_prologue_from_album() -> void:
+	if screen==Screen.ALBUM:
+		start_prologue(Screen.ALBUM)
 
 func finish_prologue() -> void:
 	save.data.prologue_seen = true
 	save.save()
 	var first_time: bool = int(save.data.stats.runs)==0 and save.stars()==0
-	var destination: int = Screen.HOME if first_time and not prologue_from_map else Screen.MAP
-	prologue_from_map = false
+	var destination: int = prologue_return if prologue_return>=0 else (Screen.HOME if first_time else Screen.MAP)
+	prologue_return = -1
 	show_screen(destination)
+
+func prologue_finish_label() -> String:
+	match prologue_return:
+		Screen.MAP:
+			return "К МАРШРУТУ!"
+		Screen.ABOUT:
+			return "К ОБ ИГРЕ  ›"
+		Screen.ALBUM:
+			return "К АЛЬБОМУ  ›"
+	return "НА БАЗУ  ›" if int(save.data.stats.runs)==0 and save.stars()==0 else "К МАРШРУТУ!"
 
 func slide_comic() -> void:
 	if comic_tween and comic_tween.is_valid():
@@ -606,7 +699,7 @@ func close_credits() -> void:
 	if screen==Screen.CREDITS:
 		ui()
 		leave()
-		show_screen(Screen.CREATOR if from_creator else Screen.HOME)
+		show_screen(Screen.ABOUT if from_creator else Screen.HOME)
 
 func back() -> void:
 	if donate_open:
@@ -627,6 +720,13 @@ func back() -> void:
 	if prize:
 		prize = false
 		queue_redraw()
+		return
+	if screen==Screen.HANGAR and gallery:
+		gallery = false
+		queue_redraw()
+		return
+	if screen==Screen.SETTINGS:
+		settings.close()
 		return
 	if screen==Screen.HANGAR and reveal>=0:
 		close_chest()
@@ -657,8 +757,12 @@ func back() -> void:
 				show_screen(Screen.MAP)
 		Screen.PLAY:
 			pass # Arena receives Android Back directly.
-		Screen.ABOUT:
-			show_screen(Screen.CREATOR)
+		Screen.CREATOR, Screen.ABOUT:
+			# Both top-level information screens belong to Home. ABOUT nested views keep their
+			# own return path (Album/Prologue/Credits -> ABOUT), so this is the final exit only.
+			home()
+		Screen.PARK:
+			show_screen(Screen.HOME)
 		_:
 			home()
 
@@ -671,10 +775,35 @@ func _notification(what: int) -> void:
 func _input(e: InputEvent) -> void:
 	if screen==Screen.PLAY:
 		return
-	if e is InputEventKey and e.pressed and not e.echo and e.keycode==KEY_ESCAPE:
+	# Esc, gamepad cancel and synthetic ui_cancel actions share the same Back route as Android.
+	# A cutscene consumes the key itself; everywhere else the menu owns a single back() call.
+	if e.is_action_pressed("ui_cancel") or (e is InputEventKey and e.pressed and not e.echo and e.keycode==KEY_ESCAPE):
 		back()
+		get_viewport().set_input_as_handled()
 	elif screen==Screen.SETTINGS:
 		settings.handle(e)
+	elif screen==Screen.HANGAR and tab==0 and not gallery and reveal<0 and not prize:
+		# Workshop inventory accepts both touch and pointer drag; the press still selects.
+		if e is InputEventScreenTouch:
+			var p: Vector2 = pointer(e)
+			if e.pressed and not e.canceled:
+				press(p)
+			else:
+				shop_release(p,e.canceled)
+			get_viewport().set_input_as_handled()
+		elif e is InputEventScreenDrag:
+			shop_drag(pointer(e))
+			get_viewport().set_input_as_handled()
+		elif e is InputEventMouseButton and e.button_index==MOUSE_BUTTON_LEFT:
+			var mp: Vector2 = pointer(e)
+			if e.pressed:
+				press(mp)
+			else:
+				shop_release(mp,false)
+			get_viewport().set_input_as_handled()
+		elif e is InputEventMouseMotion and drag_index>=0:
+			shop_drag(pointer(e))
+			get_viewport().set_input_as_handled()
 	elif screen!=Screen.CREDITS and tapped(e):
 		get_viewport().set_input_as_handled()
 		press(pointer(e))
@@ -686,13 +815,18 @@ func stage_title(i: int,j: int) -> String:
 	return Mission.STAGES[j]
 
 func back_box() -> Rect2:
+	if screen==Screen.HANGAR or screen==Screen.BASE:
+		# One pinned top-right control for all four Workshop tabs, gallery, chest reveal and Dino Base.
+		return HANGAR_BACK
+	if screen==Screen.PILOT:
+		return PILOT_BACK
 	if screen==Screen.CREATOR:
 		return CREATOR_BACK
 	if screen==Screen.ABOUT:
 		return ABOUT_BACK
 	if screen==Screen.PROLOGUE:
 		return PROLOGUE_BACK
-	return BACK if screen in [Screen.BRIEF,Screen.RETRY,Screen.VICTORY,Screen.FINAL,Screen.RESULTS,Screen.BASE,Screen.TASK] else SUB_BACK
+	return BACK if screen in [Screen.BRIEF,Screen.RETRY,Screen.VICTORY,Screen.FINAL,Screen.RESULTS,Screen.TASK] else SUB_BACK
 
 func press(p: Vector2) -> void:
 	if screen==Screen.SETTINGS:
@@ -701,6 +835,10 @@ func press(p: Vector2) -> void:
 	if screen==Screen.ALBUM:
 		if album:
 			album.press(p)
+		return
+	if screen==Screen.PARK:
+		if park_screen:
+			park_screen.press(p)
 		return
 	if base_task>=0:
 		if BASE_TASK_OK.has_point(p):
@@ -727,16 +865,7 @@ func press(p: Vector2) -> void:
 			back()
 		return
 	if screen==Screen.CREATOR:
-		if donate_open:
-			creator_press(p)
-			return
-		if not status_open and CREDIT_BOX.has_point(p):
-			ui()
-			show_screen(Screen.ABOUT)
-		elif not status_open and ALBUM_BOX.has_point(p):
-			ui()
-			open_album(Screen.CREATOR)
-		elif not status_open and back_box().has_point(p):
+		if back_box().has_point(p):
 			ui()
 			home()
 		else:
@@ -745,10 +874,18 @@ func press(p: Vector2) -> void:
 	if screen==Screen.ABOUT:
 		about_press(p)
 		return
+	if screen==Screen.BASE and updater.update_available and not updater.available_version.is_empty() and UPDATE_PILL.has_point(p):
+		ui()
+		show_screen(Screen.ABOUT)
+		return
 	if screen==Screen.HOME:
-		if CREATOR.has_point(p):
+		if MEDALS_BOX.has_point(p):
 			ui()
 			show_screen(Screen.CREATOR)
+			return
+		if ABOUT_HOME_BOX.has_point(p):
+			ui()
+			show_screen(Screen.ABOUT)
 			return
 		for j: int in 4:
 			if TOP[j].has_point(p):
@@ -758,7 +895,10 @@ func press(p: Vector2) -> void:
 		for j: int in 4:
 			if [HANGAR,BASE,REWARDS,HELP][j].has_point(p):
 				sound.cue(ArenaPowers.Sound.UI)
-				show_screen([Screen.HANGAR,Screen.BASE,Screen.TROPHIES,Screen.HELP][j])
+				if j==2 and trophy_available()==0 and star_available()>0:
+					show_screen(Screen.STARS)
+				else:
+					show_screen([Screen.HANGAR,Screen.BASE,Screen.TROPHIES,Screen.HELP][j])
 				return
 		if base_hub and base_hub.task_hit(p):
 			open_base_task(base_hub.next_task())
@@ -766,6 +906,10 @@ func press(p: Vector2) -> void:
 		if base_hub and base_hub.table_hit(p):
 			base_hub.speak()
 			ui()
+			return
+		if base_hub and base_hub.park_hit(p):
+			ui()
+			show_screen(Screen.PARK)
 			return
 		if CAMPAIGN.has_point(p):
 			sound.cue(ArenaPowers.Sound.UI)
@@ -787,7 +931,13 @@ func press(p: Vector2) -> void:
 			home()
 	elif screen==Screen.VICTORY and SHOP.has_point(p) and victory_return_target()>=0:
 		ui()
-		show_screen(victory_return_target())
+		var target: int = victory_return_target()
+		if target==Screen.HOME and base_hub:
+			var task: int = base_hub.next_task()
+			show_screen(Screen.HOME)
+			open_base_task(task)
+		else:
+			show_screen(target)
 		return
 	elif screen==Screen.RETRY and SHOP.has_point(p):
 		ui()
@@ -806,9 +956,16 @@ func press(p: Vector2) -> void:
 			queue_redraw()
 	elif screen==Screen.TROPHIES or screen==Screen.STARS:
 		var stellar := screen==Screen.STARS
-		if OTHER.has_point(p):
-			ui()
-			show_screen(Screen.TROPHIES if stellar else Screen.STARS)
+		if REWARD_TABS[0].has_point(p):
+			if stellar:
+				ui()
+				show_screen(Screen.TROPHIES)
+			return
+		if REWARD_TABS[1].has_point(p):
+			if not stellar:
+				ui()
+				show_screen(Screen.STARS)
+			return
 		for j: int in (4 if stellar else 7):
 			if claim_box(stellar,j).has_point(p) and ready_prize(stellar,j):
 				ui()
@@ -882,7 +1039,13 @@ func progress_bar() -> void:
 		var x := 261+full*step/90.0
 		var shade := GOLD if total>=step else PALE
 		draw_circle(Vector2(x,47),10,shade)
-		line(str(step)+"★ "+Loc.t(SaveManager.TEASERS[j]),261+j*172,90,170,19,shade)
+		# Each caption is centred exactly under its marker. Neighbouring 10/20/35 stars
+		# are too close for single-row captions, so even milestones sit on the upper row
+		# and odd milestones on the lower row; same-row captions keep a measured gap.
+		var caption: String = str(step)+"★ "+Loc.t(SaveManager.TEASERS[j])
+		var cw: float = ThemeDB.fallback_font.get_string_size(caption,HORIZONTAL_ALIGNMENT_LEFT,-1,19).x
+		var cy: float = 90.0 if j%2==0 else 112.0
+		line(caption,x-cw*0.5,cy,cw,19,shade)
 
 func stamp(x: float, y: float, width: float, won: int) -> void:
 	for j: int in 3:
@@ -924,9 +1087,10 @@ func map_view() -> void:
 			var c := Mission.TINT[j] if unlocked else Color("7a90ac")
 			panel(box,INK.lerp(c,0.11),c)
 			line(Loc.t("БИОМ ")+str(j+1),x,188,230,30,c)
-			draw_texture_rect(MissionView.TITANS[j],Rect2(x+34,209,162,130),false,Color.WHITE if unlocked else Color("526079"))
+			var boss_box := Rect2(x+43,209,MAP_BOSS_SIDE,MAP_BOSS_SIDE)
+			draw_texture_rect(BOSS_ART[j],boss_box,false,Color.WHITE if unlocked else MAP_BOSS_LOCKED)
 			if not unlocked:
-				lock_at(Vector2(x+115,270))
+				lock_at(boss_box.get_center())
 			line(Mission.BIOME[j] if j!=4 else "Цитадель Леонида",x+8,371,214,24)
 			line(Mission.BOSS[j],x+9,401,212,21,c)
 			line(Mission.FEATURES[j],x+5,430,220,19,CYAN)
@@ -963,7 +1127,7 @@ func map_view() -> void:
 				lock_at(Vector2(x+190,y+154))
 		button(SEASON_CARD,"ЗАСТАВКА СЕЗОНА",CYAN,false,18)
 		line("Для 3★ сохрани 3 сердца, открой яйцо или уложись во время",350,630,500,21,GOLD)
-		line("Открой все яйца по очереди, чтобы спасти малышей",350,656,500,19,PALE)
+		line(STAGES_TITAN_HINT,350,656,500,19,PALE)
 		mode_switch(true)
 
 func mode_switch(stages: bool) -> void:
@@ -993,9 +1157,11 @@ func dashboard() -> void:
 	var cap: int = RunGoals.CUPS[mini(rank+1,6)]
 	var base: int = RunGoals.CUPS[rank]
 	var ratio := clampf(float(d.trophies-base)/maxi(1,cap-base),0,1) if rank<6 else 1.0
-	for r: Rect2 in TOP:
+	for tile: int in 4:
+		var r: Rect2 = TOP[tile]
 		panel(r,Color("0c1e39"),Color("32648c"))
-		line("›",r.end.x-36,87,32,36,CYAN)
+		var has_badge: bool = not dashboard_badge_text(tile).is_empty()
+		line("›",r.end.x-(80 if has_badge else 36),87,32,36,CYAN)
 	insignia(rank,49,32,55)
 	line(RunGoals.RANKS[rank],109,64,257,26,GOLD,true)
 	line(str(d.trophies)+" / "+str(cap)+Loc.t(" кубков") if rank<6 else str(d.trophies)+Loc.t(" кубков"),109,94,240,20,PALE,true)
@@ -1007,11 +1173,18 @@ func dashboard() -> void:
 	line(str(save.stars())+" / 90 ★",713,106,204,29,GOLD)
 	line("АНГАР",943,66,256,21,PALE)
 	line(balance_text(),943,106,256,29,GOLD)
+	if not dashboard_badge_text(0).is_empty():
+		badge(TOP[0],dashboard_badge_text(0))
+	if not dashboard_badge_text(2).is_empty():
+		badge(TOP[2],dashboard_badge_text(2))
 	if save.failed:
 		line("Не удалось сохранить прогресс",0,601,1280,21,Color("ff7c68"))
 
 func results_view() -> void:
 	var d := save.data
+	if bool(payout.get("tournament",false)):
+		tournament_results()
+		return
 	line("ИТОГИ АРЕНЫ",0,90,1280,52,GOLD)
 	panel(Rect2(69,140,1142,349),Color("102340"),CYAN)
 	line(Loc.t("МЕСТО  № ")+str(payout.place),94,234,420,53,GOLD)
@@ -1024,6 +1197,46 @@ func results_view() -> void:
 	if payout.dead:
 		line(Loc.t("Причина: ")+Loc.t(payout.last_cause),70,541,1140,29,GOLD)
 	button(NEXT,"ЕЩЁ РАЗ!",GOLD,true,32)
+
+func tournament_results() -> void:
+	var d := save.data
+	var won: bool = bool(payout.get("arena_won",false))
+	var streak: int = int(payout.get("arena_streak",0))
+	var main_tint: Color = GOLD if won else RUBY
+	line("ЧЕМПИОН АРЕНЫ!" if won else "ТУРНИР ЗАВЕРШЁН",0,88,1280,58 if won else 48,main_tint)
+	if won:
+		line("КВАНТОВЫЙ ТУРНИР · ПОБЕДА",0,132,1280,25,CYAN)
+	panel(Rect2(69,164,1142,356),Color("102340"),main_tint)
+	var crest_x := 205.0
+	draw_circle(Vector2(crest_x,298),92,Color(main_tint,0.12))
+	draw_arc(Vector2(crest_x,298),92,0,TAU,48,main_tint,3,true)
+	draw_arc(Vector2(crest_x,298),78,0,TAU,48,Color(CYAN,0.55),2,true)
+	draw_texture_rect(CROWN_ART,Rect2(crest_x-64,234,128,128),false)
+	line("★",crest_x-74,405,58,44,GOLD)
+	line("★",crest_x-24,419,58,48,GOLD)
+	line("★",crest_x+26,405,58,44,GOLD)
+	if won:
+		line(Loc.tf("Серия побед: %d",[streak]),386,230,758,40,CYAN,true)
+		line(Loc.t("Побед на Арене всего: ")+str(int(payout.get("arena_wins",d.stats.arena_wins))),386,276,758,26,PALE,true)
+		if bool(payout.get("streak_bonus",false)):
+			panel(Rect2(384,298,760,58),Color("4c3812"),GOLD,14)
+			draw_texture_rect(CROWN_ART,Rect2(400,310,34,34),false)
+			line("БОНУС: +1 ОБЫЧНЫЙ КЛЮЧ ЗА 3 ПОБЕДЫ ПОДРЯД!",450,335,676,23,GOLD,true)
+		else:
+			line(Loc.tf("До бонусного Обычного ключа побед: %d",[3-streak%3]),386,332,758,24,PALE,true)
+		line(Loc.tf("+%d монет      +%d кубков      +%d XP",[int(payout.get("coins",0)),int(payout.get("cups",0)),int(payout.get("xp",0))]),384,414,762,33,GOLD)
+	else:
+		line("Серия побед сброшена: 0",386,230,758,40,RUBY,true)
+		line(Loc.tf("Осталось соперников: %d   •   Побед на Арене всего: %d",[maxi(0,arena_streak_dead()),int(payout.get("arena_wins",d.stats.arena_wins))]),386,276,758,26,PALE,true)
+		line("Только последний выживший получает титул Чемпиона Арены.",386,328,758,27,FONT_COLOR,true)
+		if payout.get("dead",false):
+			line(Loc.t("Причина: ")+Loc.t(payout.last_cause),386,380,758,27,GOLD,true)
+		line(Loc.tf("Монеты +%d   •   Опыт +%d XP",[int(payout.get("coins",0)),int(payout.get("xp",0))]),386,430,758,27,PALE)
+	line(Loc.tf("Пилот Ур. %d    •    %d XP",[d.pilot_level,d.xp]),386,498,758,23,PALE)
+	button(NEXT,"ЕЩЁ РАЗ!",GOLD,true,32)
+
+func arena_streak_dead() -> int:
+	return maxi(0,int(payout.get("survivors",0)))
 
 func spawn_firework_burst(index: int) -> void:
 	var origin_pos: Vector2 = BURST_POS[index]
@@ -1112,6 +1325,10 @@ func _process(dt: float) -> void:
 					alive = true
 		if not alive and firework_burst >= firework_total:
 			firework_active = false
+	if screen==Screen.HANGAR and tab==0 and not gallery and reveal<0:
+		queue_redraw()
+	if status_open and updater.animating():
+		queue_redraw()
 	if animation or star_parade_active or firework_active:
 		queue_redraw()
 
@@ -1119,10 +1336,13 @@ func show_wallet() -> bool:
 	return screen in [Screen.MAP,Screen.STAGES,Screen.TROPHIES,Screen.STARS,Screen.HANGAR] and not prize and reveal<0 and not status_open and not donate_open and base_task<0
 
 func _draw() -> void:
+	sync_arsenal_layers(screen==Screen.HANGAR and tab==0 and not gallery and reveal<0 and not prize)
 	previews.visible = screen==Screen.HANGAR and tab==3
 	previews.position = origin
 	previews.scale = Vector2.ONE*factor
 	if screen==Screen.ALBUM:
+		return
+	if screen==Screen.PARK:
 		return
 	content()
 	if screen in [Screen.HOME,Screen.PLAY,Screen.CREDITS]:
@@ -1149,12 +1369,15 @@ func content() -> void:
 	draw_rect(get_viewport_rect(),INK)
 	draw_set_transform(origin,0,Vector2.ONE*factor)
 	var full_scene: bool = screen in [Screen.PROLOGUE,Screen.SEASON_INTRO,Screen.FINAL]
+	var atmosphere: bool = atmosphere_scene(screen)>=0
 	if scene_art!=null:
 		if screen==Screen.BRIEF:
 			paint_scene(Color(1,1,1,0.28))
-		elif full_scene:
+		elif full_scene or atmosphere:
 			paint_scene()
-	if not full_scene:
+	if atmosphere:
+		draw_rect(Rect2(0,0,1280,720),atmosphere_veil(screen))
+	if not full_scene and not atmosphere:
 		for j: int in 190:
 			draw_circle(Vector2((j*709)%1920-320,(j*j*137)%749),1+j%3,Color(PALE,0.12+j%4*0.1))
 	if screen==Screen.SETTINGS:
@@ -1195,25 +1418,35 @@ func content() -> void:
 		return
 	var retry := screen==Screen.RETRY
 	var boss_win: bool = stage==5 and not retry and not played_titan
+	var ready_task: int = victory_task_notice()
 	line(victory_title(),50,94,900,46,tint,true)
 	panel(Rect2(48,137,413,413),INK,tint)
 	panel(Rect2(485,137,738,390),Color("102340"),Color("32648c"))
 	earned.position = origin+Vector2(782,284)*factor
 	earned.scale = Vector2.ONE*factor
 	if not retry and stage==5:
-		draw_texture_rect_region(DINO_ATLAS,Rect2(102,176,306,306),Rect2(sector*96,0,96,96))
+		draw_texture_rect(DINO_ART[clampi(sector,0,DINO_ART.size()-1)],Rect2(102,176,306,306),false,Color.WHITE)
 		line("СПАСЁН!",92,514,326,32,GOLD)
 	else:
 		draw_texture_rect(FACES[0 if retry else 1],Rect2(56,145,397,397),false)
 	line(Loc.t("Награды сохранены") if retry else (Loc.t(Mission.RESCUE[i])+Loc.t(" на свободе!") if stage==5 else Loc.t(stage_title(i,stage))+Loc.t(" · Победа!")),510,234,690,39,tint)
 	if payout.get("welcome_gift",false):
 		line("Екатерина прислала ключ! Открой сундук в Ангаре.",510,280,690,23,GOLD)
-	elif boss_win:
+	elif ready_task >= 0:
+		# v2.9.7 Step B2: announced only when the saved profile really has an unfinished
+		# unlocked task; the id is the very next_task() that paints the Home ДЕЛО #N chip.
 		line("На Базе открылось новое Дело!",510,280,690,26,GOLD)
+		if boss_win:
+			if sector<4:
+				line("Следующий сезон уже ждёт!",510,314,690,23,PALE)
+			else:
+				line("Отряд возвращается домой — к чаю!",510,314,690,23,PALE)
+	elif boss_win:
+		# All unlocked tasks are already done: never promise a new one on the Victory screen.
 		if sector<4:
-			line("Следующий сезон уже ждёт!",510,314,690,23,PALE)
+			line("Следующий сезон уже ждёт!",510,280,690,23,GOLD)
 		else:
-			line("Отряд возвращается домой — к чаю!",510,314,690,23,PALE)
+			line("Отряд возвращается домой — к чаю!",510,280,690,23,GOLD)
 	elif stage==5 and played_titan:
 		line(Loc.tf("★ Титана: +%d   •   Награда ×1.5",[payout.fresh]),510,280,690,24,RUBY)
 	if retry:
@@ -1227,7 +1460,7 @@ func content() -> void:
 	elif screen==Screen.VICTORY:
 		var target: int = victory_return_target()
 		if target>=0:
-			button(SHOP,"НА БАЗУ!" if target==Screen.HOME else "В АНГАР!",GOLD,true,30)
+			button(SHOP,"ДЕЛО НА БАЗЕ!" if target==Screen.HOME else "В АНГАР!",GOLD,true,30)
 			badge(SHOP,"!")
 	line(Loc.tf("+%d монет      +%d XP      %d кр.",[payout.coins,payout.xp,payout.score]),510,426,690,32,GOLD)
 	if played_titan:
@@ -1248,13 +1481,25 @@ func victory_title() -> String:
 		return Loc.t("ЭТАП ТИТАНА ПРОЙДЕН!")
 	return Loc.t("ЭТАП ПРОЙДЕН!")
 
+# v2.9.7 Step B2: single source of truth for the Base-task notice on the Victory screen.
+# It reads the same live BaseHub.next_task() that paints the Home "ДЕЛО #N" chip and opens
+# its modal after the stage payout has been saved, so Victory can neither promise a task
+# that Home will not show (next_task() == -1) nor stay silent while a real chip is waiting.
+func victory_task_notice() -> int:
+	if screen!=Screen.VICTORY or played_titan or base_hub==null or save==null:
+		return -1
+	if bool(payout.get("welcome_gift",false)):
+		return -1
+	return base_hub.next_task()
+
 func victory_return_target() -> int:
 	if screen!=Screen.VICTORY or stage>=5:
 		return -1
-	if base_hub and base_hub.next_task()>=0:
-		return Screen.HOME
+	# A lit Hangar badge wins the secondary action; only otherwise offer a ready Base task.
 	if bool(payout.get("welcome_gift",false)) or affordable():
 		return Screen.HANGAR
+	if base_hub and base_hub.next_task()>=0:
+		return Screen.HOME
 	return -1
 
 func victory_next_label() -> String:
@@ -1273,20 +1518,17 @@ func home_content() -> void:
 	creator_panel()
 	button(CAMPAIGN,"КАМПАНИЯ (5 СЕЗОНОВ)",GOLD,true,27)
 	button(FREE,"СВОБОДНАЯ АРЕНА",CYAN,false,27)
-	button(HANGAR,"АНГАР",CYAN,true,28)
-	if affordable():
-		badge(HANGAR,"!")
+	var ready_total: int = available()
+	badge_button(HANGAR,"АНГАР",CYAN,true,28,"!" if affordable() else "")
 	var found := total_dinos()
-	button(BASE,Loc.tf("ДИНО-БАЗА (%d/10)",[found]),GOLD,false,21)
-	if dino_alert():
-		badge(BASE,"!")
-	button(REWARDS,"НАГРАДЫ",GOLD,false,21)
-	if available()>0:
-		badge(REWARDS,str(available()))
+	badge_button(BASE,Loc.tf("ДИНО-БАЗА (%d/10)",[found]),GOLD,false,21,"!" if dino_alert() else "")
+	badge_button(REWARDS,"НАГРАДЫ",GOLD,false,21,str(ready_total) if ready_total>0 else "")
 	button(HELP,"? КАК ИГРАТЬ",PALE,false,20)
-	panel(SETTINGS,Color("102541"),CYAN)
-	draw_texture_rect(settings.GEAR_ICON,Rect2(SETTINGS.position.x+12,SETTINGS.position.y+19,36,36),false)
-	line("НАСТРОЙКИ",SETTINGS.position.x+46,SETTINGS.position.y+44,112,21,CYAN)
+	panel(SETTINGS,Color("102541"),CYAN,18,false)
+	# Compact unornamented footer control: a 32 px gear ends at x+42, the label region starts
+	# at x+48, so neither RU (auto-fitted 17 px) nor EN touches the icon or the rounded rim.
+	draw_texture_rect(settings.GEAR_ICON,Rect2(SETTINGS.position.x+10,SETTINGS.position.y+20,32,32),false)
+	line("НАСТРОЙКИ",SETTINGS.position.x+48,SETTINGS.position.y+44,110,21,CYAN)
 	button(EXIT,"ВЫХОД",PALE,false,21)
 	home_guide()
 	if save.failed:
@@ -1437,9 +1679,9 @@ func prologue(tint: Color) -> void:
 	var top: float = 550.0+(84.0-n*26.0)*0.5+19.0
 	for j: int in n:
 		line(words[j],162,top+j*26.0,1050,24,INK)
-	button(PROLOGUE_BACK,"В МЕНЮ",PALE,false,23)
+	button(PROLOGUE_BACK,"‹ НАЗАД" if prologue_return>=0 else "В МЕНЮ",PALE,false,23)
 	button(PROLOGUE_SKIP,"Пропустить",PALE,false,23)
-	var final_label: String = "НА БАЗУ  ›" if int(save.data.stats.runs)==0 and save.stars()==0 and not prologue_from_map else "К МАРШРУТУ!"
+	var final_label: String = prologue_finish_label()
 	button(PROLOGUE_NEXT,"ДАЛЕЕ  ›" if card+1<frames.size() else final_label,tint,true,28)
 	if alarm_flash>0:
 		draw_rect(Rect2(0,0,1280,720),Color(1.0,0.08,0.12,0.35*alarm_flash))

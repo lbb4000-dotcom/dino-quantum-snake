@@ -47,7 +47,7 @@ static func t(ru_text: String) -> String:
 static func has_cyrillic(text: String) -> bool:
 	for i: int in text.length():
 		var code: int = text.unicode_at(i)
-		if code>=1040 and code<=1103:
+		if (code>=1040 and code<=1103) or code==1025 or code==1105:
 			return true
 	return false
 
